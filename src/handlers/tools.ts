@@ -48,7 +48,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio (organic o lince)'
             },
             projectPath: {
@@ -72,7 +72,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio donde buscar'
             },
             query: {
@@ -101,7 +101,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             technology: {
@@ -120,7 +120,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             projectType: {
@@ -139,7 +139,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             code: {
@@ -162,7 +162,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             promptType: {
@@ -194,7 +194,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             technology: {
@@ -249,7 +249,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             runtime: {
@@ -285,7 +285,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             description: {
@@ -316,7 +316,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             },
             description: {
@@ -335,11 +335,32 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: ['organic', 'lince', 'dragon2028'],
               description: 'Línea de negocio'
             }
           },
           required: ['businessLine']
+        }
+      },
+      {
+        name: 'get-github-template',
+        description: 'Obtiene el template base de archivos .github (agents, instructions, copilot-instructions) para un módulo Dragon 2028',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            module: {
+              type: 'string',
+              enum: ['Organic.Core', 'Organic.Drawing', 'Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+              description: 'Módulo Dragon 2028 para el cual obtener el template'
+            },
+            templateType: {
+              type: 'string',
+              enum: ['agents', 'instructions', 'copilot-instructions', 'all'],
+              description: 'Tipo de template a obtener',
+              default: 'all'
+            }
+          },
+          required: ['module']
         }
       }
     ];
@@ -386,6 +407,9 @@ export class ToolsHandler {
         
         case 'add-foxpro-test-method':
           return await this.addFoxProTestMethod(request.arguments);
+        
+        case 'get-github-template':
+          return await this.getGithubTemplate(request.arguments);
         
         default:
           throw new Error(`Unknown tool: ${request.name}`);
@@ -671,9 +695,109 @@ export class ToolsHandler {
       recommendations.push('Recuerda aplicar principios de sostenibilidad y eficiencia en tu desarrollo.');
     } else if (context.businessLine === 'lince') {
       recommendations.push('Prioriza performance y velocidad de desarrollo en tus implementaciones.');
+    } else if (context.businessLine === 'dragon2028') {
+      const moduleMsg = context.projectModule
+        ? `Módulo detectado: ${context.projectModule}. Verifica la cadena de dependencias antes de agregar referencias.`
+        : 'Módulo Dragon 2028 detectado. Usa detect-business-line en la raíz de un módulo específico para identificar el módulo.';
+      recommendations.push(moduleMsg);
+      recommendations.push('Usa get-github-template para obtener los templates de agentes e instrucciones para este módulo.');
     }
 
     return recommendations;
+  }
+
+  /**
+   * Retorna el template base de archivos .github para un módulo Dragon 2028
+   */
+  private async getGithubTemplate(args: any): Promise<ToolResponse> {
+    const { module, templateType = 'all' } = args;
+
+    if (!module) {
+      throw new Error('module is required');
+    }
+
+    const depMap: Record<string, string[]> = {
+      'Organic.Core': [],
+      'Organic.Drawing': ['Organic.Core'],
+      'Organic.Generator': ['Organic.Core', 'Organic.Drawing'],
+      'Organic.Feline': ['Organic.Core', 'Organic.Drawing', 'Organic.Generator'],
+      'Organic.Dragonfish': ['Organic.Core', 'Organic.Drawing', 'Organic.Generator', 'Organic.Feline']
+    };
+    const forbiddenMap: Record<string, string[]> = {
+      'Organic.Core': ['Organic.Drawing', 'Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Drawing': ['Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Generator': ['Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Feline': ['Organic.Dragonfish'],
+      'Organic.Dragonfish': []
+    };
+
+    const allowed = (depMap[module] || []).join(', ') || 'ninguna (módulo base)';
+    const forbidden = (forbiddenMap[module] || []).join(', ') || 'ninguna (módulo tope)';
+
+    // Cargar templates base del knowledge base
+    const agentsKnowledge = await this.knowledgeSearch.search(
+      'dragon2028',
+      'agents developer test-engineer auditor refactor github template',
+      undefined,
+      3
+    );
+    const instructionsKnowledge = await this.knowledgeSearch.search(
+      'dragon2028',
+      'instructions copilot vfp-development testing dovfp build',
+      undefined,
+      3
+    );
+
+    const result: any = {
+      module,
+      templateType,
+      dependencies: { allowed, forbidden },
+      mcpResourceUris: {
+        githubAgents: `templates://dragon2028/github-agents/${module}`,
+        githubInstructions: 'templates://dragon2028/github-instructions'
+      }
+    };
+
+    if (templateType === 'agents' || templateType === 'all') {
+      result.agentsTemplate = {
+        description: `Template para .github/agents/ en ${module}`,
+        files: ['developer.agent.md', 'test-engineer.agent.md', 'auditor.agent.md', 'refactor.agent.md'],
+        moduleContext: {
+          module,
+          allowedDeps: allowed,
+          forbiddenDeps: forbidden
+        },
+        knowledgeBase: agentsKnowledge.items.map(i => ({ title: i.title, tags: i.tags }))
+      };
+    }
+
+    if (templateType === 'instructions' || templateType === 'copilot-instructions' || templateType === 'all') {
+      result.instructionsTemplate = {
+        description: `Template para .github/instructions/ y copilot-instructions.md en ${module}`,
+        files: ['copilot-instructions.md', 'vfp-development.instructions.md', 'testing.instructions.md', 'dovfp-build.instructions.md'],
+        moduleContext: {
+          module,
+          allowedDeps: allowed,
+          forbiddenDeps: forbidden
+        },
+        knowledgeBase: instructionsKnowledge.items.map(i => ({ title: i.title, tags: i.tags }))
+      };
+    }
+
+    result.instructions = [
+      `1. Usar templates de knowledge://dragon2028/source-repository como base`,
+      `2. Reemplazar {Organic.Modulo} por ${module} en todos los archivos`,
+      `3. Dependencias permitidas: ${allowed}`,
+      `4. Dependencias prohibidas: ${forbidden}`,
+      `5. Referir a este MCP para actualizar templates: get-github-template --module ${module}`
+    ];
+
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify(result, null, 2)
+      }]
+    };
   }
 
   /**

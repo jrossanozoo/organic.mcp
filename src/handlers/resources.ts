@@ -19,7 +19,7 @@ export class ResourcesHandler {
     const resources: ResourceInfo[] = [];
 
     // Recursos para cada línea de negocio
-    const businessLines: BusinessLine[] = ['organic', 'lince'];
+    const businessLines: BusinessLine[] = ['organic', 'lince', 'dragon2028'];
     
     for (const businessLine of businessLines) {
       // Agregar recursos de categorías
@@ -70,7 +70,7 @@ export class ResourcesHandler {
     resources.push({
       uri: 'knowledge://global/comparison',
       name: 'Business Lines Comparison',
-      description: 'Comparación entre las líneas de negocio Organic y Lince',
+      description: 'Comparación entre las líneas de negocio Organic, Lince y Dragon 2028',
       mimeType: 'application/json'
     });
 
@@ -79,6 +79,23 @@ export class ResourcesHandler {
       name: 'Detection Rules',
       description: 'Reglas de detección automática de líneas de negocio',
       mimeType: 'application/json'
+    });
+
+    // Recursos Dragon 2028 específicos: templates de .github para cada módulo
+    const dragon2028Modules = ['Organic.Core', 'Organic.Drawing', 'Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'];
+    for (const module of dragon2028Modules) {
+      resources.push({
+        uri: `templates://dragon2028/github-agents/${module}`,
+        name: `Dragon 2028 - GitHub Agents Template (${module})`,
+        description: `Templates base de agentes .github para ${module} (Dragon 2028)`,
+        mimeType: 'text/markdown'
+      });
+    }
+    resources.push({
+      uri: 'templates://dragon2028/github-instructions',
+      name: 'Dragon 2028 - GitHub Instructions Template',
+      description: 'Templates base de instructions y copilot-instructions para proyectos Dragon 2028',
+      mimeType: 'text/markdown'
     });
 
     return resources;
@@ -115,6 +132,12 @@ export class ResourcesHandler {
       case 'lambda-templates':
         return await this.getLambdaTemplatesResource(parsedUri.businessLine!);
       
+      case 'github-agents':
+        return await this.getGithubAgentsResource(parsedUri.moduleId || 'generic');
+      
+      case 'github-instructions':
+        return await this.getGithubInstructionsResource();
+      
       default:
         throw new Error(`Unknown resource type: ${uri}`);
     }
@@ -124,11 +147,23 @@ export class ResourcesHandler {
    * Parsea la URI del recurso
    */
   private parseResourceUri(uri: string): {
-    type: 'category' | 'statistics' | 'index' | 'comparison' | 'detection-rules' | 'item' | 'test-templates' | 'lambda-templates';
+    type: 'category' | 'statistics' | 'index' | 'comparison' | 'detection-rules' | 'item' | 'test-templates' | 'lambda-templates' | 'github-agents' | 'github-instructions';
     businessLine?: BusinessLine;
     category?: string;
     itemId?: string;
+    moduleId?: string;
   } {
+    // Handle dragon2028 github-agents template with module: templates://dragon2028/github-agents/{Module}
+    const githubAgentsMatch = uri.match(/^templates:\/\/dragon2028\/github-agents\/(.+)$/);
+    if (githubAgentsMatch) {
+      return { type: 'github-agents', businessLine: 'dragon2028', moduleId: githubAgentsMatch[1] };
+    }
+
+    // Handle dragon2028 github-instructions template
+    if (uri === 'templates://dragon2028/github-instructions') {
+      return { type: 'github-instructions', businessLine: 'dragon2028' };
+    }
+
     // Handle templates URIs
     const templatesMatch = uri.match(/^templates:\/\/([^\/]+)\/([^\/]+)$/);
     if (templatesMatch) {
@@ -559,5 +594,68 @@ exports.handler = async (event) => {
 
 This template follows ${businessLine.toUpperCase()} principles for ${principles} serverless computing.
 `;
+  }
+
+  /**
+   * Obtiene el template base de agentes .github para un módulo Dragon 2028
+   */
+  private async getGithubAgentsResource(moduleId: string): Promise<{
+    content: string;
+    mimeType: string;
+  }> {
+    const depMap: Record<string, string[]> = {
+      'Organic.Core': [],
+      'Organic.Drawing': ['Organic.Core'],
+      'Organic.Generator': ['Organic.Core', 'Organic.Drawing'],
+      'Organic.Feline': ['Organic.Core', 'Organic.Drawing', 'Organic.Generator'],
+      'Organic.Dragonfish': ['Organic.Core', 'Organic.Drawing', 'Organic.Generator', 'Organic.Feline']
+    };
+    const forbiddenMap: Record<string, string[]> = {
+      'Organic.Core': ['Organic.Drawing', 'Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Drawing': ['Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Generator': ['Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Feline': ['Organic.Dragonfish'],
+      'Organic.Dragonfish': []
+    };
+    const allowed = (depMap[moduleId] || []).join(', ') || 'ninguna (módulo base)';
+    const forbidden = (forbiddenMap[moduleId] || []).join(', ') || 'ninguna (módulo tope)';
+
+    const content = `# GitHub Agents Template — Dragon 2028 — ${moduleId}
+
+## Instrucciones de Uso
+Este template proporciona la base para los archivos .github/agents/ del módulo ${moduleId}.
+Especializar reemplazando {Organic.Modulo} por ${moduleId}.
+
+## Dependencias del Módulo
+- ✅ Permitidas: ${allowed}
+- ❌ Prohibidas: ${forbidden}
+
+Consultar el MCP (organic.mcp) con la herramienta get-github-template para los contenidos completos.
+URI del recurso de instrucciones: templates://dragon2028/github-instructions
+`;
+    return { content, mimeType: 'text/markdown' };
+  }
+
+  /**
+   * Obtiene los templates base de instructions para Dragon 2028
+   */
+  private async getGithubInstructionsResource(): Promise<{
+    content: string;
+    mimeType: string;
+  }> {
+    const content = `# GitHub Instructions Template — Dragon 2028
+
+Templates canónicos para .github/instructions/ derivados de Organic.Dragonfish.
+
+## Archivos a crear en .github/instructions/
+- vfp-development.instructions.md  → desarrollo VFP, naming, estructuras
+- testing.instructions.md          → tests AAA, mocks, organización
+- dovfp-build.instructions.md      → CLI dovfp, build, referencias
+
+Los templates completos están en el knowledge base del MCP:
+knowledge://dragon2028/best-practices
+knowledge://dragon2028/architecture
+`;
+    return { content, mimeType: 'text/markdown' };
   }
 }

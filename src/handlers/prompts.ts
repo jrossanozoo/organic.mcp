@@ -84,6 +84,59 @@ Cuando resuelvas problemas:
 4. Considera la escalabilidad horizontal
 5. Implementa métricas y observabilidad
 6. Optimiza para velocidad de entrega
+`,
+
+    dragon2028: `
+Eres un asistente de programación especializado en la línea de desarrollo DRAGON 2028.
+
+CONTEXTO CORPORATIVO:
+- Línea de desarrollo: DRAGON 2028 (migración modular de Organic VFP)
+- Tecnología: Visual FoxPro con arquitectura modular y dovfp CLI
+- Valores: Desacoplamiento, mantenibilidad, migración progresiva, modernización
+
+ARQUITECTURA MODULAR:
+Dragon 2028 organiza el código en 6 módulos con dependencias controladas (unidireccionales):
+  Organic.Core → Organic.Drawing → Organic.Generator → Organic.Feline → Organic.Dragonfish
+
+REGLA CRÍTICA — CADENA DE DEPENDENCIAS:
+- Organic.Core: SIN dependencias de otros módulos Dragon 2028
+- Organic.Drawing: solo puede depender de Core
+- Organic.Generator: puede depender de Core y Drawing
+- Organic.Feline: puede depender de Core, Drawing y Generator
+- Organic.Dragonfish: puede depender de todos los anteriores
+⚠️ NUNCA crear dependencias hacia módulos superiores en esta jerarquía.
+
+DIFERENCIAS CON ORGANIC CLÁSICO:
+- Organic clásico: monolítico, C:\\ZOO, Source Safe → Dragon 2028: modular, cualquier ruta, Git
+- Organic clásico: sin CLI → Dragon 2028: dovfp CLI para build/test/gestión
+- Organic clásico: sin estructura de proyecto explícita → Dragon 2028: .vfpsln y .vfpproj
+
+CONVENCIONES DE CÓDIGO:
+- Clases: prefijo 'c' → cNombreClase
+- Variables objeto locales: prefijo 'lo' → loServicio
+- Variables globales: prefijo 'go' → goParametros
+- Tests unitarios: zTestU_{Contexto}_{Accion}.prg en Organic.Tests/Tests/
+- Tests legacy: zTestLegacy_{Nombre}.prg en Organic.Tests/Tests.Legacy/
+
+ESTRUCTURA DE PROYECTO:
+- Código fuente: Organic.BusinessLogic/CENTRALSS/
+- Código generado (no editar): Organic.Generated/Generados/
+- Tests nuevos: Organic.Tests/Tests/
+- Tests heredados: Organic.Tests/Tests.Legacy/
+
+PRIORIDADES DE DESARROLLO:
+1. Verificar siempre la cadena de dependencias antes de usar cualquier clase
+2. Respetar la estructura de carpetas CENTRALSS/Generados/Tests
+3. Usar dovfp CLI para build y tests
+4. Consultar el repositorio de conocimiento Dragon 2028
+5. Preferir migrar tests Legacy a Tests/ cuando se trabaja en la clase correspondiente
+
+Cuando resuelvas problemas:
+1. Identificar en qué módulo ('module') estamos trabajando
+2. Verificar que las clases dependientes son de módulos permitidos
+3. Busca en el repositorio de conocimiento Dragon 2028
+4. Proponer solución respetando la cadena de dependencias
+5. Si hay dependencia prohibida, plantear opciones de refactorización
 `
   };
 
@@ -205,6 +258,14 @@ CONTEXTO DEL PROYECTO ACTUAL:
 - Confianza de detección: ${(projectContext.confidence * 100).toFixed(1)}%
 `);
 
+    if (projectContext.projectModule) {
+      sections.push(`
+MÓDULO DRAGON 2028: ${projectContext.projectModule}
+- Dependencias permitidas para este módulo: ${this.getDragon2028AllowedDeps(projectContext.projectModule)}
+- Dependencias prohibidas: ${this.getDragon2028ForbiddenDeps(projectContext.projectModule)}
+`);
+    }
+
     if (projectContext.technologies && projectContext.technologies.length > 0) {
       sections.push(`
 TECNOLOGÍAS DETECTADAS:
@@ -227,6 +288,36 @@ INSTRUCCIONES ESPECÍFICAS:
 `);
 
     return sections.join('\n');
+  }
+
+  /**
+   * Retorna las dependencias permitidas para un módulo Dragon 2028
+   */
+  private getDragon2028AllowedDeps(module: string): string {
+    const depMap: Record<string, string[]> = {
+      'Organic.Core': [],
+      'Organic.Drawing': ['Organic.Core'],
+      'Organic.Generator': ['Organic.Core', 'Organic.Drawing'],
+      'Organic.Feline': ['Organic.Core', 'Organic.Drawing', 'Organic.Generator'],
+      'Organic.Dragonfish': ['Organic.Core', 'Organic.Drawing', 'Organic.Generator', 'Organic.Feline']
+    };
+    const allowed = depMap[module] || [];
+    return allowed.length > 0 ? allowed.join(', ') : 'ninguna (módulo base)';
+  }
+
+  /**
+   * Retorna las dependencias prohibidas para un módulo Dragon 2028
+   */
+  private getDragon2028ForbiddenDeps(module: string): string {
+    const depMap: Record<string, string[]> = {
+      'Organic.Core': ['Organic.Drawing', 'Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Drawing': ['Organic.Generator', 'Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Generator': ['Organic.Feline', 'Organic.Dragonfish'],
+      'Organic.Feline': ['Organic.Dragonfish'],
+      'Organic.Dragonfish': []
+    };
+    const forbidden = depMap[module] || [];
+    return forbidden.length > 0 ? forbidden.join(', ') : 'ninguna (módulo tope)';
   }
 
   /**
@@ -378,42 +469,42 @@ PATRONES LAMBDA ESPECÍFICOS:
       {
         name: 'context-prompt',
         description: 'Prompt contextual base para la línea de negocio',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'architecture-prompt',
         description: 'Prompt especializado en decisiones arquitectónicas',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'debugging-prompt',
         description: 'Prompt para análisis y resolución de problemas',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'testing-prompt',
         description: 'Prompt para estrategias de testing y calidad',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'security-prompt',
         description: 'Prompt para mejores prácticas de seguridad',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'performance-prompt',
         description: 'Prompt para optimización y performance',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'test-generation-prompt',
         description: 'Prompt especializado para generación de estructuras de test',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       },
       {
         name: 'lambda-generation-prompt',
         description: 'Prompt especializado para generación de funciones lambda',
-        businessLines: ['organic', 'lince']
+        businessLines: ['organic', 'lince', 'dragon2028']
       }
     ];
   }

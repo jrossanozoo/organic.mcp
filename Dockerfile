@@ -5,8 +5,8 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci --only=production
+# Install production dependencies only
+    RUN npm ci --omit=dev
 
 # Copy built application
 COPY dist/ ./dist/
@@ -20,13 +20,16 @@ ENV NODE_ENV=production
 ENV KNOWLEDGE_BASE_PATH=./src/knowledge
 ENV DEFAULT_BUSINESS_LINE=organic
 ENV LOG_LEVEL=info
+# HTTP transport mode for network exposure (use 'stdio' for local dev)
+ENV TRANSPORT=http
+ENV PORT=3101
 
-# Expose port (if needed for HTTP mode)
-EXPOSE 3000
+# Expose HTTP port for SSE transport
+EXPOSE 3101
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD node -e "console.log('Health check passed')" || exit 1
+# Health check via HTTP endpoint
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://localhost:3101/health || exit 1
 
 # Run the application
 CMD ["node", "dist/server.js"]

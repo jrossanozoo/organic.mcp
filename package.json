@@ -15,14 +15,19 @@
     "prebuild": "npm run clean",
     "deploy:dev": "pm2 start ecosystem.config.js --env development",
     "deploy:prod": "pm2 start ecosystem.config.js --env production",
-    "docker:build": "docker build -t mcp-organic .",
-    "docker:run": "docker run -p 3000:3000 mcp-organic"
+    "docker:build": "docker build -t zoologic-mcp-organic .",
+    "docker:run": "docker run -p 3101:3101 -e TRANSPORT=http zoologic-mcp-organic",
+    "docker:compose-up": "docker compose up -d",
+    "docker:compose-down": "docker compose down",
+    "docker:compose-rebuild": "docker compose down ; docker compose build --no-cache ; docker compose up -d",
+    "docker:logs": "docker compose logs -f mcp.organic"
   },
   "keywords": ["mcp", "knowledge-base", "copilot", "organic", "lince"],
   "author": "Equipo Arquitectura",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
+    "express": "^4.18.0",
     "fs-extra": "^11.2.0",
     "glob": "^10.3.0",
     "yaml": "^2.3.4",
@@ -32,6 +37,7 @@
   "devDependencies": {
     "@types/node": "^20.10.0",
     "@types/fs-extra": "^11.0.4",
+    "@types/express": "^4.17.21",
     "typescript": "^5.3.0",
     "ts-node": "^10.9.0",
     "@typescript-eslint/eslint-plugin": "^6.13.0",

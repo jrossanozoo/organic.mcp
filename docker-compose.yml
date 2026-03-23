@@ -1,0 +1,32 @@
+services:
+  mcp-organic:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zoologic-mcp-organic:latest
+    container_name: mcp.organic
+    restart: unless-stopped
+    ports:
+      - "3101:3101"
+    environment:
+      - NODE_ENV=production
+      - TRANSPORT=http
+      - PORT=3101
+      - KNOWLEDGE_BASE_PATH=./src/knowledge
+      - DEFAULT_BUSINESS_LINE=organic
+      - LOG_LEVEL=info
+    volumes:
+      # Montar knowledge base para actualizar sin rebuild
+      - ./src/knowledge:/app/src/knowledge:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3101/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - mcp-network
+
+networks:
+  mcp-network:
+    driver: bridge

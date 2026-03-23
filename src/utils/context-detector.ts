@@ -15,6 +15,42 @@ export class ContextDetector {
   }
   private detectionRules: DetectionRule[] = [
     // ==================================================================
+    // REGLAS DE DETECCIÓN PARA DRAGON 2028 (PRIORIDAD MÁXIMA)
+    // Detecta proyectos Dragon 2028: VFP modular con dovfp CLI y soluciones .vfpsln
+    // ==================================================================
+    {
+      name: 'Dragon 2028 Solution Files',
+      businessLine: 'dragon2028',
+      patterns: {
+        // Archivos de solución y proyecto exclusivos de Dragon 2028 / dovfp CLI
+        files: ['*.vfpsln', '**/*.vfpsln'],
+        content: ['vfpsln', 'vfpproj', 'dovfp', 'dragon2028', 'Dragon 2028']
+      },
+      weight: 400 // Peso máximo: .vfpsln es señal definitiva de Dragon 2028
+    },
+    {
+      name: 'Dragon 2028 Project Module Directories',
+      businessLine: 'dragon2028',
+      patterns: {
+        // Carpetas de proyectos base presentes en todas las soluciones Dragon 2028
+        directories: ['Organic.BusinessLogic', 'Organic.Generated', 'Organic.Tests', 'Organic.Mocks', 'Organic.Hooks'],
+        files: ['Organic.BusinessLogic/*.vfpproj', 'Organic.Generated/*.vfpproj', 'Organic.Tests/*.vfpproj'],
+        content: ['organic.businesslogic', 'organic.generated', 'organic.tests']
+      },
+      weight: 250
+    },
+    {
+      name: 'Dragon 2028 Source Structure',
+      businessLine: 'dragon2028',
+      patterns: {
+        // Estructura interna de un proyecto Dragon 2028
+        directories: ['CENTRALSS', 'Generados', 'Tests.Legacy', 'ADN'],
+        files: ['**/mainCore2028.PRG', '**/mainCore2028.prg', '**/main2028.prg'],
+        content: ['maincore2028', 'main2028', 'FxuTestCaseLegacy', 'OrganicCoreMockSetupRegistry']
+      },
+      weight: 200
+    },
+    // ==================================================================
     // REGLAS DE DETECCIÓN PARA FOXPRO Y VISUAL FOXPRO
     // Personalizable: Añadir más extensiones o patrones específicos
     // ==================================================================
@@ -162,10 +198,17 @@ export class ContextDetector {
 
     const scores: Record<BusinessLine, number> = {
       organic: 0,
-      lince: 0
+      lince: 0,
+      dragon2028: 0
     };
 
     const technologies: string[] = [];
+
+    // Detección directa por nombre de ruta: señal de mayor confianza para Dragon 2028
+    const dragon2028Module = this.detectDragon2028Module(projectPath);
+    if (dragon2028Module) {
+      scores.dragon2028 += 500; // Override definitivo
+    }
 
     // Ejecutar reglas de detección
     for (const rule of this.detectionRules) {
@@ -177,16 +220,32 @@ export class ContextDetector {
     const detectedTechs = await this.detectTechnologies(projectPath);
     technologies.push(...detectedTechs);
 
-    // Determinar línea de negocio ganadora
-    const businessLine = scores.organic > scores.lince ? 'organic' : 'lince';
-    const confidence = Math.max(scores.organic, scores.lince) / 100;
+    // Determinar línea de negocio ganadora (3 líneas)
+    const maxScore = Math.max(scores.organic, scores.lince, scores.dragon2028);
+    let businessLine: BusinessLine;
+    if (scores.dragon2028 >= maxScore) {
+      businessLine = 'dragon2028';
+    } else if (scores.organic >= scores.lince) {
+      businessLine = 'organic';
+    } else {
+      businessLine = 'lince';
+    }
 
-    return {
+    const confidence = Math.min(maxScore / 100, 1.0);
+
+    const result: ProjectContext = {
       businessLine,
       projectPath,
       technologies,
-      confidence: Math.min(confidence, 1.0)
+      confidence
     };
+
+    // Agregar módulo específico si es Dragon 2028
+    if (businessLine === 'dragon2028' && dragon2028Module) {
+      result.projectModule = dragon2028Module;
+    }
+
+    return result;
   }
 
   /**
@@ -367,7 +426,7 @@ export class ContextDetector {
    */
   detectFromEnvironment(): BusinessLine | null {
     const envBusinessLine = process.env.BUSINESS_LINE;
-    if (envBusinessLine === 'organic' || envBusinessLine === 'lince') {
+    if (envBusinessLine === 'organic' || envBusinessLine === 'lince' || envBusinessLine === 'dragon2028') {
       return envBusinessLine;
     }
     return null;
@@ -596,11 +655,47 @@ export class ContextDetector {
       return `# Contexto ORGANIC por defecto
 Enfoque en sostenibilidad, eficiencia de recursos y desarrollo responsable.
 Usar pool de objetos, métricas de sostenibilidad y cleanup gradual.`;
+    } else if (businessLine === 'dragon2028') {
+      return `# Contexto DRAGON 2028 por defecto
+Migración de Organic a arquitectura modular VFP con dovfp CLI.
+Proyectos Organic.Core → Organic.Drawing → Organic.Generator → Organic.Feline → Organic.Dragonfish.
+Respetar cadena de dependencias: ningún proyecto debe depender de uno superior en la jerarquía.`;
     } else {
       return `# Contexto LINCE por defecto
 Enfoque en máximo rendimiento, velocidad extrema y eficiencia computacional.
 Usar cache agresivo, métricas de performance y optimización de velocidad.`;
     }
+  }
+
+  /**
+   * Detecta el módulo Dragon 2028 específico a partir de la ruta del proyecto
+   */
+  private detectDragon2028Module(projectPath: string): string | undefined {
+    const dragon2028Modules = [
+      'Organic.Core',
+      'Organic.Drawing',
+      'Organic.Generator',
+      'Organic.Feline',
+      'Organic.Dragonfish'
+    ];
+    // Normalizar separadores de ruta
+    const normalizedPath = projectPath.replace(/\\/g, '/');
+    const pathSegments = normalizedPath.split('/');
+
+    for (const segment of pathSegments) {
+      for (const module of dragon2028Modules) {
+        if (segment.toLowerCase() === module.toLowerCase()) {
+          return module;
+        }
+      }
+    }
+    // Fallback: verificar si algún módulo existe como subdirectorio directo
+    for (const module of dragon2028Modules) {
+      if (fs.existsSync(path.join(projectPath, module))) {
+        return module;
+      }
+    }
+    return undefined;
   }
 
   /**

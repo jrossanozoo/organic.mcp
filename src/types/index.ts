@@ -2,12 +2,13 @@
  * Tipos principales para el servidor MCP Organic/Lince
  */
 
-export type BusinessLine = 'organic' | 'lince';
+export type BusinessLine = 'organic' | 'lince' | 'dragon2028';
 
 export interface ProjectContext {
   businessLine: BusinessLine;
   projectPath: string;
   projectType?: string;
+  projectModule?: string;  // Dragon 2028: módulo específico (ej: 'Organic.Core', 'Organic.Dragonfish')
   technologies: string[];
   confidence: number;
 }

@@ -1,5 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import express, { Request, Response } from 'express';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -27,6 +29,7 @@ class OrganicMCPServer {
   private resourcesHandler: ResourcesHandler;
   private promptsHandler: PromptsHandler;
   private config: MCPConfig;
+  private sessions: Map<string, { server: Server; transport: SSEServerTransport }> = new Map();
 
   constructor() {
     // Configuración por defecto
@@ -34,7 +37,7 @@ class OrganicMCPServer {
       server: {
         name: 'zoocode-mcp-organic',
         version: '1.0.0',
-        port: 3000
+        port: parseInt(process.env.PORT || '3101', 10)
       },
       knowledge: {
         basePath: process.env.KNOWLEDGE_BASE_PATH || './src/knowledge',
@@ -65,7 +68,7 @@ class OrganicMCPServer {
       this.config.knowledge.basePath
     );
 
-    // Crear servidor MCP
+    // Crear servidor MCP base (usado solo en modo stdio)
     this.server = new Server(
       {
         name: this.config.server.name,
@@ -80,20 +83,33 @@ class OrganicMCPServer {
       }
     );
 
-    this.setupHandlers();
+    this.setupHandlers(this.server);
+  }
+
+  /**
+   * Crea una nueva instancia de Server MCP con todos los handlers registrados.
+   * Cada conexión SSE obtiene su propia instancia para soportar múltiples clientes.
+   */
+  private createServerInstance(): Server {
+    const srv = new Server(
+      { name: this.config.server.name, version: this.config.server.version },
+      { capabilities: { tools: {}, resources: {}, prompts: {} } }
+    );
+    this.setupHandlers(srv);
+    return srv;
   }
 
   /**
    * Configura los manejadores del servidor MCP
    */
-  private setupHandlers(): void {
+  private setupHandlers(srv: Server): void {
     // Manejador de herramientas
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+    srv.setRequestHandler(ListToolsRequestSchema, async () => {
       const tools = this.toolsHandler.getAvailableTools();
       return { tools };
     });
 
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    srv.setRequestHandler(CallToolRequestSchema, async (request) => {
       try {
         const toolRequest = {
           name: request.params.name,
@@ -116,12 +132,12 @@ class OrganicMCPServer {
     });
 
     // Manejador de recursos
-    this.server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    srv.setRequestHandler(ListResourcesRequestSchema, async () => {
       const resources = await this.resourcesHandler.listResources();
       return { resources };
     });
 
-    this.server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    srv.setRequestHandler(ReadResourceRequestSchema, async (request) => {
       const { uri } = request.params;
       const resource = await this.resourcesHandler.getResource(uri);
       
@@ -137,12 +153,12 @@ class OrganicMCPServer {
     });
 
     // Manejador de prompts
-    this.server.setRequestHandler(ListPromptsRequestSchema, async () => {
+    srv.setRequestHandler(ListPromptsRequestSchema, async () => {
       const prompts = this.promptsHandler.getAvailablePrompts();
       return { prompts };
     });
 
-    this.server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+    srv.setRequestHandler(GetPromptRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
       
       // Determinar línea de negocio
@@ -194,10 +210,12 @@ class OrganicMCPServer {
     });
 
     // Manejador de errores
-    this.server.onerror = (error) => {
+    srv.onerror = (error) => {
       console.error('[MCP Error]', error);
     };
+  }
 
+  private setupProcessHandlers(): void {
     process.on('SIGINT', async () => {
       await this.server.close();
       process.exit(0);
@@ -206,20 +224,97 @@ class OrganicMCPServer {
 
   /**
    * Inicia el servidor MCP
+   * Modo HTTP/SSE cuando TRANSPORT=http (ideal para Docker / red)
+   * Modo StdIO por defecto (para uso local con VS Code)
    */
   async start(): Promise<void> {
-    const transport = new StdioServerTransport();
-    await this.server.connect(transport);
-    
-    console.error(`Servidor MCP Organic iniciado - ${this.config.server.name} v${this.config.server.version}`);
-    console.error(`Base de conocimiento: ${this.config.knowledge.basePath}`);
-    console.error(`Línea de negocio por defecto: ${this.config.detection.defaultBusinessLine}`);
+    const transport = process.env.TRANSPORT || 'stdio';
+
+    this.setupProcessHandlers();
+
+    if (transport === 'http') {
+      await this.startHttpServer();
+    } else {
+      const stdioTransport = new StdioServerTransport();
+      await this.server.connect(stdioTransport);
+      console.error(`Servidor MCP Organic iniciado (StdIO) - ${this.config.server.name} v${this.config.server.version}`);
+      console.error(`Base de conocimiento: ${this.config.knowledge.basePath}`);
+      console.error(`Línea de negocio por defecto: ${this.config.detection.defaultBusinessLine}`);
+    }
+  }
+
+  /**
+   * Inicia el servidor en modo HTTP con SSE — para exposición en red (Docker)
+   */
+  private async startHttpServer(): Promise<void> {
+    const app = express();
+    app.use(express.json());
+
+    const port = this.config.server.port;
+
+    // Health check endpoint
+    app.get('/health', (_req: Request, res: Response) => {
+      res.json({
+        status: 'ok',
+        server: this.config.server.name,
+        version: this.config.server.version,
+        transport: 'http/sse',
+        defaultBusinessLine: this.config.detection.defaultBusinessLine,
+        timestamp: new Date().toISOString()
+      });
+    });
+
+    // SSE endpoint — cada cliente obtiene su propia sesión aislada
+    app.get('/sse', async (_req: Request, res: Response) => {
+      const sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const sseTransport = new SSEServerTransport(`/messages?sessionId=${sessionId}`, res);
+      const srvInstance = this.createServerInstance();
+
+      this.sessions.set(sessionId, { server: srvInstance, transport: sseTransport });
+      console.error(`[MCP SSE] Nueva sesión: ${sessionId} (activas: ${this.sessions.size})`);
+
+      res.on('close', () => {
+        this.sessions.delete(sessionId);
+        console.error(`[MCP SSE] Sesión cerrada: ${sessionId} (activas: ${this.sessions.size})`);
+      });
+
+      await srvInstance.connect(sseTransport);
+    });
+
+    // Messages endpoint — enruta al transport correcto por sessionId
+    app.post('/messages', async (req: Request, res: Response) => {
+      const sessionId = req.query.sessionId as string;
+      const session = sessionId ? this.sessions.get(sessionId) : undefined;
+
+      if (!session) {
+        res.status(503).json({ error: 'Sesión no encontrada. Reconectá a /sse.' });
+        return;
+      }
+      await session.transport.handlePostMessage(req, res);
+    });
+
+    await new Promise<void>((resolve) => {
+      app.listen(port, () => {
+        console.error(`\n[MCP HTTP] Servidor MCP Organic iniciado`);
+        console.error(`[MCP HTTP] Servidor: ${this.config.server.name} v${this.config.server.version}`);
+        console.error(`[MCP HTTP] Puerto: ${port}`);
+        console.error(`[MCP HTTP] SSE endpoint:    http://localhost:${port}/sse`);
+        console.error(`[MCP HTTP] Health check:    http://localhost:${port}/health`);
+        console.error(`[MCP HTTP] Multi-cliente:   SI (sesiones aisladas)`);
+        console.error(`[MCP HTTP] Knowledge base:  ${this.config.knowledge.basePath}`);
+        resolve();
+      });
+    });
   }
 
   /**
    * Detiene el servidor MCP
    */
   async stop(): Promise<void> {
+    for (const { server: srv } of this.sessions.values()) {
+      await srv.close();
+    }
+    this.sessions.clear();
     await this.server.close();
   }
 
