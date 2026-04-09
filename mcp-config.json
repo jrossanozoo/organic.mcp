@@ -10,7 +10,7 @@
     "cacheTimeout": 300000
   },
   "detection": {
-    "defaultBusinessLine": "organic"
+    "defaultBusinessLine": "dragon2028"
   },
   "logging": {
     "level": "info"

@@ -1,0 +1,42 @@
+Esta solucion es un servidor MCP. Esta pensada para ofrecer asistencia a todo el ciclo de desarrollo de productos software. Tiene armada una estructura para identificar la linea de producto (Lince, Organic y Dragon2028). Ahora quiero empezar a agregar conocimiento para brindar asistencia mediante herramientas, prompts y recursos segun sea lo mas conveniente en cada caso. En cuanto a la codificacion hay un lineamiento base que aplica a todas las lineas. Voy a enumerar estas:
+
+* Los nombres de clases, objetos, funciones y propiedades no deben tener caracteres especiales como ñ, vocales acentuadas o cualquier otro caracter que dependa del idioma.
+* Las identaciones deben ser con un caracter tabulador, no con espacios.
+* El cuerpo de una clase debe estar identado lo mismo que el cuerpo de una funcion o procedimiento (define class / enddefine, function / endfunc, procedure / endproc)
+* En la ejecucion de codigo condicional no puede haber un if que tenga mas de 3 condiciones (If / else / endif con otro condicional dentro), en esos casos hay que usar do case / endcase con cada condicion con un case y dentro puede haber solo un if.
+* Los parametros empiezan con la letra t seguido del tipo de datos (c caracter, l logico, d fecha, n numerico, o objeto) y toda variable usada dentro de la funcion debe ser declarada como local (debe estar declarada, puede en algunos casos ser private pero debe estar declarada como minimo local) y empieza con la letra l seguido del tipo de dato (misma nomenclatura como en los parametros)
+* Una funcion, procedimiento o metodo no puede tener mas de 50 lineas, debera abrirse en funciones unitarias para evitar exceder el limite. 
+* Las identaciones no pueden ser mas de 3 dentro de una funcion, procedimiento o metodo. La identacion corresponde en bloques como if / endif, do case / endcase, for /endfor, try / endtry, with / endwith, etc. Se debera refactorizar en funciones para evitar el exceso de identacion. 
+* Las funciones deben tener declarado el tipo de dato de retorno. Si no retorna valor declara Void, en los otros casos se Boolean, String, Number, Object, etc, teniendo una variable local para el retorno que debe declarase segun la misma nomenclatura de las variables locales, llRetorno para Boolean, lcRetorno para String, lnRetorno para Number y loRetorno para Object.
+
+Luego viene la especializacion por linea de desarrollo. La linea Organic:
+
+* El subproyecto Nucleo debe tener los servicios base, el subproyecto Dibujante la interfaz, el subproyecto Generadores genera codigo segun la definicion hecha en tablas dbf de entidades con sus propiedades. El subproyecto Felino tiene las reglas de negocio base para los productos finales, como ColorYTalle y ZL. En este proyecto deben ir las reglas de negocio base y aqui las entidades que se usen en los productos ... no puede ir una entidad en Nucleo o Dibujante porque estan tienen solo la funcionalidad que dan soporte a las entidades usadas en los productos. Por un tema de herencia que permite especializar el comportamiento, si hay una entidad usuario que corresponde agregar reglas ademas de las generadas es con un archivo fuente ent_usuario.prg, si este esta en Felino porque aplica a los dos productos y en ColorYTalle se necesita agrega una especificacion propia del producto y no generica, es a traves del archivo fuente entColorYTalle_usuario.prg que hereda del anterior.
+Como ejemplo a definicion del primero es define class ent_usuario as din_entidadusuario of din_entidadusuario.prg y la segunda define class entColorYTalle_usuario.prg as ent_usuario of ent_usuario.prg. Los archivos generados (que comienzan con din_ y terminan con .prg) no deben ser modificados.
+
+La linea Dragon2028 no es monolitica sino que se separa en modulos:
+
+* Los modulos debe ser independientes pero se van construyendo secuencialmente. Organic.Core (heredado de Nucleo) es el modulo base, no depende de ninguno sino que es la base de los servicios y funcionalidades que deben usar los demas. Luego sigue Organic.Drawing (heredado de Dibujante) que usa los servicios que necesita de Organic.Core y define la interfaz de usuario. Organic.Generator (hereda de Generadores) es una bifurcacion para poder generar codigo segun el framework Organic y usa tanto Organic.Core como Organic.Drawing. Luego volvemos a la bifurcacion para seguir con la linea base de productos Organic.Feline (hereda de Felino). Esta linea usa tanto Organic.Core como Organic.Drawing pero no directamente Organic.Generator, solo toma los generados de ese modulo. Llegado a este punto no puede haber referencias cruzadas, ni Organic.Core usar codigo de Organic.Drawing, y ninguno de estos dos puede usar de Organic.Feline. Luego desde este modulo se bifurca en los dos productos finales, Organic.Dragonfish (hereda de ColorYTalle) y Organic.ZL (hereda de ZL)
+* La definicion de los proyectos, el diccionario con las entidades y sus atributos, componente como los dominios y relaciones, estan en DBF. En Dragon2028 todo debe pasarse a archivos XML. 
+* En estas soluciones habilitamos el uso de comentarios para ser usado en ayuda, asistencia y generacion de codigo. Mediante el uso de NOTE que es un comentario multilinea como primer linea despues de la definicion de una funcion. Estos comentarios siguen la sintaxis de fox de que el simbolo ; indica que continua en la linea siguiente. Ejemplo de uso es:
+
+
+Function ObtenerNombreCompleto( tnCodigo as Number) as String
+NOTE Función para obtener el nombre completo de un usuario ;
+	basado en el codigo recibido como parametro. ;
+	Si el codigo no existe se lanza una excepcion que debe ser ;
+	capturada por la aplicacion
+	local lcRetorno as String
+	*!* Aqui va el codigo
+	return lcRetorno
+endfunc
+
+Este comentario multilinea sera usado para ayuda, como busqueda conceptual y lo puede agregar la IA cuando haga un metodo o funcion a solicitud del programador.
+* Las propiedades usadas en las entidades (identificadas con this. o en las referencias que dentro de "with this" comiencen con punto (.) deben estar declaradas en el cuerpo de la clase, no depender de que sean creadas por el modulo Organic.Generator
+
+Esto es un lineamiento general. En el documento ConocimientoMCPbase.md esta la guia especializada con el contexto mas especifico  para armar el conocimiento que quiero tomes como base para esta primer etapa.
+
+El lenguaje foxpro no tiene caracteristicas modernas, no tiene funciones lambda (function()) ni encadenamiento de metodos (this.ObtenerComponenteLicencias().ObtenerMensajeUsuarioDeLicencia( lcUsuario, this.DataSessionId )). Analiza el codigo para ver las caracteristicas del lenguaje, no asumas las caracteristicas de foxpro.
+
+
+Esta es una primer etapa de implementacion de conocimiento aplicado al proceso de desarrollo. Quiero que diseñes un plan conceptual de implementacion, un resumen del mismo, una guia de implementacion y un plan de desarrollo. Quiero que documentos todo lo anterior que en un archivo markdown con una seccion para cada concepto. Y que armes en otro markdown el plan de ejecucion para que, una vez evaluado, pueda dartelo como prompt para ejecutar el plan.

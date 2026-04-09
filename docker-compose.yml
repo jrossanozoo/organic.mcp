@@ -1,0 +1,27 @@
+name: mcp-organic
+
+services:
+  mcp-organic:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zoologic-mcp-organic:latest
+    container_name: mcp-organic-server
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3101}:${PORT:-3101}"
+    environment:
+      NODE_ENV: production
+      TRANSPORT: http
+      PORT: ${PORT:-3101}
+      KNOWLEDGE_BASE_PATH: ./src/knowledge
+      DEFAULT_BUSINESS_LINE: dragon2028
+      LOG_LEVEL: info
+    volumes:
+      - ./src/knowledge:/app/src/knowledge:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:${PORT:-3101}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
