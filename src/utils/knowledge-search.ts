@@ -2,7 +2,7 @@ import * as fs from 'fs-extra';
 import * as path from 'path';
 import { glob } from 'glob';
 import * as yaml from 'yaml';
-import { BusinessLine, KnowledgeItem, SearchResult } from '../types';
+import { BUSINESS_LINES, BusinessLine, KnowledgeItem, SearchResult } from '../types';
 
 /**
  * Sistema de búsqueda y gestión del repositorio de conocimiento
@@ -15,6 +15,31 @@ export class KnowledgeSearch {
 
   constructor(knowledgeBasePath: string) {
     this.knowledgeBasePath = knowledgeBasePath;
+  }
+
+  async listBusinessLines(): Promise<BusinessLine[]> {
+    if (!fs.existsSync(this.knowledgeBasePath)) {
+      return [];
+    }
+
+    const entries = await fs.readdir(this.knowledgeBasePath, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((entry): entry is BusinessLine => BUSINESS_LINES.includes(entry as BusinessLine));
+  }
+
+  async listCategories(businessLine: BusinessLine): Promise<string[]> {
+    const businessLinePath = path.join(this.knowledgeBasePath, businessLine);
+    if (!fs.existsSync(businessLinePath)) {
+      return [];
+    }
+
+    const entries = await fs.readdir(businessLinePath, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((entry) => entry !== 'source-repository');
   }
 
   /**
@@ -143,7 +168,7 @@ export class KnowledgeSearch {
     }
 
     const items: KnowledgeItem[] = [];
-    const categories = ['architecture', 'patterns', 'standards', 'best-practices'];
+    const categories = await this.listCategories(businessLine);
 
     for (const category of categories) {
       const categoryPath = path.join(businessLinePath, category);
@@ -207,7 +232,7 @@ export class KnowledgeSearch {
       mainContent = knowledgeData.content || '';
     } else if (ext === '.md') {
       // Markdown con frontmatter opcional
-      const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+      const frontmatterMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
       if (frontmatterMatch) {
         knowledgeData = yaml.parse(frontmatterMatch[1]);
         mainContent = frontmatterMatch[2];
@@ -220,7 +245,7 @@ export class KnowledgeSearch {
       id: knowledgeData.id || `${businessLine}-${category}-${fileName}`,
       title: knowledgeData.title || fileName.replace(/-/g, ' '),
       description: knowledgeData.description || '',
-      category: category as any,
+      category,
       businessLine,
       tags: knowledgeData.tags || [],
       content: mainContent.trim(),
@@ -239,7 +264,7 @@ export class KnowledgeSearch {
       .toLowerCase()
       .split(/\s+/)
       .filter(term => term.length > 2)
-      .map(term => term.replace(/[^\w\-]/g, ''));
+      .map(term => term.replace(/[^\p{L}\p{N}_\-]/gu, ''));
   }
 
   /**

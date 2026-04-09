@@ -162,13 +162,13 @@ Si cambiás el puerto, solo actualizás la URL del cliente. Por ejemplo, para `8
 Para ver los logs:
 
 ```powershell
-docker logs mcp.organic --tail 100
+docker logs mcp-organic-server --tail 100
 ```
 
 O en seguimiento continuo:
 
 ```powershell
-docker logs -f mcp.organic
+docker logs -f mcp-organic-server
 ```
 
 ## 9. Detener el servicio
@@ -182,7 +182,7 @@ docker compose down
 Con Docker Run:
 
 ```powershell
-docker stop mcp.organic
+docker stop mcp-organic-server
 ```
 
 ## 10. Recomendaciones importantes

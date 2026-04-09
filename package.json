@@ -1,7 +1,7 @@
 {
   "name": "zoocode-mcp-organic",
   "version": "1.0.0",
-  "description": "Servidor MCP corporativo con repositorios de conocimiento para Organic y Lince",
+  "description": "Servidor MCP corporativo con repositorios de conocimiento para Dragon2028, Organic y Lince",
   "main": "dist/server.js",
   "scripts": {
     "setup": "node setup.js",
@@ -19,32 +19,42 @@
     "docker:build": "docker build -t zoologic-mcp-organic .",
     "docker:run": "docker run -e TRANSPORT=http -e PORT=3101 -p 3101:3101 zoologic-mcp-organic"
   },
-  "keywords": ["mcp", "knowledge-base", "copilot", "organic", "lince"],
+  "keywords": [
+    "mcp",
+    "knowledge-base",
+    "copilot",
+    "dragon2028",
+    "organic",
+    "lince",
+    "foxpro",
+    "dovfp"
+  ],
   "author": "Equipo Arquitectura",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
+    "dotenv": "^16.3.0",
     "express": "^4.21.2",
+    "fast-xml-parser": "^5.5.11",
     "fs-extra": "^11.2.0",
     "glob": "^10.3.0",
-    "yaml": "^2.3.4",
     "winston": "^3.11.0",
-    "dotenv": "^16.3.0"
+    "yaml": "^2.3.4"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
-    "@types/node": "^20.10.0",
     "@types/fs-extra": "^11.0.4",
-    "typescript": "^5.3.0",
-    "ts-node": "^10.9.0",
-    "cross-env": "^7.0.3",
+    "@types/jest": "^29.5.8",
+    "@types/node": "^20.10.0",
     "@typescript-eslint/eslint-plugin": "^6.13.0",
     "@typescript-eslint/parser": "^6.13.0",
+    "cross-env": "^7.0.3",
     "eslint": "^8.54.0",
     "jest": "^29.7.0",
-    "@types/jest": "^29.5.8",
+    "nodemon": "^3.0.0",
     "rimraf": "^5.0.0",
-    "nodemon": "^3.0.0"
+    "ts-node": "^10.9.0",
+    "typescript": "^5.3.0"
   },
   "engines": {
     "node": ">=18.0.0"

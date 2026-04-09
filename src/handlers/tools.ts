@@ -1,5 +1,8 @@
-import { ToolRequest, ToolResponse, BusinessLine, TestGenerationRequest, LambdaGenerationRequest, GeneratedContent, FoxProTestGroupRequest, FoxProTestMethodRequest } from '../types';
+import { ToolRequest, ToolResponse, BusinessLine, BUSINESS_LINES, PromptType, TestGenerationRequest, LambdaGenerationRequest, GeneratedContent, FoxProTestGroupRequest, FoxProTestMethodRequest, PersistentEntityAttributeRequest } from '../types';
+import { AdnDefinitionManager } from '../utils/adn-definition-manager';
 import { ContextDetector } from '../utils/context-detector';
+import { assessProtectedFileTarget, PROTECTED_FOXPRO_RULE_SUMMARY } from '../utils/foxpro-file-protection';
+import { FoxProGuidelinesValidator } from '../utils/foxpro-guidelines';
 import { KnowledgeSearch } from '../utils/knowledge-search';
 import { PromptsHandler } from './prompts';
 
@@ -10,6 +13,8 @@ export class ToolsHandler {
   private contextDetector: ContextDetector;
   private knowledgeSearch: KnowledgeSearch;
   private promptsHandler: PromptsHandler;
+  private foxproValidator: FoxProGuidelinesValidator;
+  private adnDefinitionManager: AdnDefinitionManager;
 
   constructor(
     contextDetector: ContextDetector,
@@ -19,12 +24,29 @@ export class ToolsHandler {
     this.contextDetector = contextDetector;
     this.knowledgeSearch = knowledgeSearch;
     this.promptsHandler = promptsHandler;
+    this.foxproValidator = new FoxProGuidelinesValidator();
+    this.adnDefinitionManager = new AdnDefinitionManager();
   }
 
   /**
    * Lista todas las herramientas disponibles
    */
   getAvailableTools() {
+    const businessLineEnum = [...BUSINESS_LINES];
+    const promptTypes: PromptType[] = [
+      'architecture',
+      'workspace-analysis',
+      'implementation',
+      'business-rules',
+      'migration',
+      'debugging',
+      'testing',
+      'security',
+      'performance',
+      'test-generation',
+      'lambda-generation'
+    ];
+
     return [
       {
         name: 'detect-business-line',
@@ -41,6 +63,97 @@ export class ToolsHandler {
         }
       },
       {
+        name: 'analyze-dragon-workspace',
+        description: 'Analiza un workspace dovfp/Dragon2028 y resume solución, proyectos, referencias y rutas BusinessLogic accesibles',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            workspacePath: {
+              type: 'string',
+              description: 'Ruta del workspace, carpeta de solución o archivo .vfpsln a analizar'
+            }
+          },
+          required: ['workspacePath']
+        }
+      },
+      {
+        name: 'evaluate-edit-target',
+        description: 'Determina si una ruta objetivo es editable o si está protegida por la regla generados/din_*.prg',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            targetPath: {
+              type: 'string',
+              description: 'Ruta completa o nombre del archivo a evaluar'
+            },
+            businessLine: {
+              type: 'string',
+              enum: businessLineEnum,
+              description: 'Línea de negocio asociada al análisis',
+              default: 'dragon2028'
+            }
+          },
+          required: ['targetPath']
+        }
+      },
+      {
+        name: 'add-persistent-entity-attribute',
+        description: 'Busca la definición ADN/XML de una entidad persistente, analiza tabla e impacto, y agrega el atributo en XML cuando existe',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            workspacePath: {
+              type: 'string',
+              description: 'Ruta del workspace o solución donde buscar ADN/XML/DBF'
+            },
+            entityName: {
+              type: 'string',
+              description: 'Nombre de la entidad a modificar (ej: factura, cliente, articulo)'
+            },
+            attributeName: {
+              type: 'string',
+              description: 'Nombre del atributo persistente a agregar'
+            },
+            attributeType: {
+              type: 'string',
+              description: 'Tipo o dominio base del atributo'
+            },
+            domainName: {
+              type: 'string',
+              description: 'Dominio opcional del atributo'
+            },
+            columnName: {
+              type: 'string',
+              description: 'Nombre opcional de la columna persistida'
+            },
+            description: {
+              type: 'string',
+              description: 'Descripción funcional del atributo'
+            },
+            purpose: {
+              type: 'string',
+              description: 'Contexto para inferir si alta debe ser true o false'
+            },
+            visibleInForm: {
+              type: 'boolean',
+              description: 'Override explícito para alta según visibilidad/edición en formulario'
+            },
+            applyChanges: {
+              type: 'boolean',
+              description: 'Si true, escribe cambios en XML cuando encuentra la definición',
+              default: false
+            },
+            businessLine: {
+              type: 'string',
+              enum: businessLineEnum,
+              description: 'Línea de negocio asociada al cambio',
+              default: 'dragon2028'
+            }
+          },
+          required: ['workspacePath', 'entityName', 'attributeName', 'attributeType']
+        }
+      },
+      {
         name: 'get-context-prompt',
         description: 'Obtiene el prompt contextual específico para una línea de negocio',
         inputSchema: {
@@ -48,20 +161,23 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
-              description: 'Línea de negocio (organic o lince)'
+              enum: businessLineEnum,
+              description: 'Línea de negocio (dragon2028, organic o lince)'
             },
             projectPath: {
               type: 'string',
               description: 'Ruta del proyecto para contexto adicional'
+            },
+            targetPath: {
+              type: 'string',
+              description: 'Ruta objetivo del archivo que se pretende evaluar, sugerir o modificar'
             },
             includeKnowledge: {
               type: 'boolean',
               description: 'Si incluir conocimiento específico en el prompt',
               default: true
             }
-          },
-          required: ['businessLine']
+          }
         }
       },
       {
@@ -72,7 +188,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio donde buscar'
             },
             query: {
@@ -81,8 +197,7 @@ export class ToolsHandler {
             },
             category: {
               type: 'string',
-              enum: ['architecture', 'patterns', 'standards', 'best-practices'],
-              description: 'Categoría específica de conocimiento'
+              description: 'Categoría específica de conocimiento (architecture, standards, best-practices, context, templates, etc.)'
             },
             limit: {
               type: 'number',
@@ -101,7 +216,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             technology: {
@@ -120,7 +235,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             projectType: {
@@ -139,7 +254,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             code: {
@@ -149,9 +264,46 @@ export class ToolsHandler {
             language: {
               type: 'string',
               description: 'Lenguaje de programación del código'
+            },
+            targetPath: {
+              type: 'string',
+              description: 'Ruta objetivo del archivo asociado al código'
             }
           },
           required: ['businessLine', 'code', 'language']
+        }
+      },
+      {
+        name: 'validate-foxpro-guidelines',
+        description: 'Valida lineamientos FoxPro/Organic/Dragon2028 sobre un snippet o archivo',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            businessLine: {
+              type: 'string',
+              enum: businessLineEnum,
+              description: 'Línea de negocio asociada al código',
+              default: 'dragon2028'
+            },
+            code: {
+              type: 'string',
+              description: 'Código FoxPro a validar'
+            },
+            requireNote: {
+              type: 'boolean',
+              description: 'Si debe exigir NOTE como primera línea luego de la firma',
+              default: false
+            },
+            fileName: {
+              type: 'string',
+              description: 'Nombre de archivo opcional para validar si es generado (ej: din_entidad.prg)'
+            },
+            targetPath: {
+              type: 'string',
+              description: 'Ruta completa o relativa del archivo FoxPro a validar'
+            }
+          },
+          required: ['code']
         }
       },
       {
@@ -162,17 +314,25 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             promptType: {
               type: 'string',
-              enum: ['architecture', 'debugging', 'testing', 'security', 'performance', 'test-generation', 'lambda-generation'],
+              enum: promptTypes,
               description: 'Tipo de prompt especializado'
             },
             context: {
               type: 'string',
               description: 'Contexto adicional para el prompt'
+            },
+            projectPath: {
+              type: 'string',
+              description: 'Ruta del proyecto para inferir contexto estructural'
+            },
+            targetPath: {
+              type: 'string',
+              description: 'Ruta objetivo del archivo que se pretende evaluar, sugerir o modificar'
             }
           },
           required: ['businessLine', 'promptType']
@@ -194,7 +354,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             technology: {
@@ -249,7 +409,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             runtime: {
@@ -285,7 +445,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             description: {
@@ -316,7 +476,7 @@ export class ToolsHandler {
             },
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             },
             description: {
@@ -335,7 +495,7 @@ export class ToolsHandler {
           properties: {
             businessLine: {
               type: 'string',
-              enum: ['organic', 'lince'],
+              enum: businessLineEnum,
               description: 'Línea de negocio'
             }
           },
@@ -353,6 +513,15 @@ export class ToolsHandler {
       switch (request.name) {
         case 'detect-business-line':
           return await this.detectBusinessLine(request.arguments);
+
+        case 'analyze-dragon-workspace':
+          return await this.analyzeDragonWorkspace(request.arguments);
+
+        case 'evaluate-edit-target':
+          return await this.evaluateEditTarget(request.arguments);
+
+        case 'add-persistent-entity-attribute':
+          return await this.addPersistentEntityAttribute(request.arguments);
         
         case 'get-context-prompt':
           return await this.getContextPrompt(request.arguments);
@@ -368,6 +537,9 @@ export class ToolsHandler {
         
         case 'validate-code-standards':
           return await this.validateCodeStandards(request.arguments);
+
+        case 'validate-foxpro-guidelines':
+          return await this.validateFoxProGuidelines(request.arguments);
         
         case 'get-specific-prompt':
           return await this.getSpecificPrompt(request.arguments);
@@ -418,9 +590,127 @@ export class ToolsHandler {
         text: JSON.stringify({
           businessLine: context.businessLine,
           confidence: context.confidence,
+          projectType: context.projectType,
           technologies: context.technologies,
           projectPath: context.projectPath,
+          solutionFiles: context.solutionFiles,
+          markers: context.markers,
           recommendations: this.getDetectionRecommendations(context)
+        }, null, 2)
+      }]
+    };
+  }
+
+  /**
+   * Analiza un workspace Dragon2028 / dovfp.
+   */
+  private async analyzeDragonWorkspace(args: any): Promise<ToolResponse> {
+    const { workspacePath } = args;
+
+    if (!workspacePath) {
+      throw new Error('workspacePath is required');
+    }
+
+    const context = await this.contextDetector.detectContext(workspacePath);
+    const analysis = await this.contextDetector.analyzeDragonWorkspace(workspacePath);
+
+    if (!analysis) {
+      throw new Error('No se encontró ninguna solución .vfpsln en la ruta indicada.');
+    }
+
+    const relatedKnowledge = await this.knowledgeSearch.search(
+      'dragon2028',
+      'workspace solution businesslogic appreference generated hooks',
+      'architecture',
+      5
+    );
+
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          detectedContext: context,
+          analysis,
+          recommendations: this.buildDragonWorkspaceRecommendations(analysis),
+          relatedKnowledge: relatedKnowledge.items.map((item) => ({
+            title: item.title,
+            description: item.description,
+            category: item.category
+          }))
+        }, null, 2)
+      }]
+    };
+  }
+
+  /**
+   * Evalúa si una ruta puede usarse como destino de edición.
+   */
+  private async evaluateEditTarget(args: any): Promise<ToolResponse> {
+    const { targetPath, businessLine } = args;
+
+    if (!targetPath) {
+      throw new Error('targetPath is required');
+    }
+
+    const targetAssessment = assessProtectedFileTarget(targetPath);
+
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          businessLine: businessLine || null,
+          targetPath,
+          editable: !targetAssessment.isProtected,
+          targetAssessment,
+          rule: PROTECTED_FOXPRO_RULE_SUMMARY,
+          nextStep: targetAssessment.isProtected
+            ? 'Redirigir cambios a BusinessLogic, Hooks, clases ent_* o a la fuente de generación.'
+            : 'Confirmar igualmente que el cambio pertenece a una capa editable antes de modificar el archivo.'
+        }, null, 2)
+      }]
+    };
+  }
+
+  /**
+   * Agrega o analiza un atributo persistente en definiciones ADN/XML.
+   */
+  private async addPersistentEntityAttribute(args: any): Promise<ToolResponse> {
+    const request: PersistentEntityAttributeRequest = {
+      businessLine: args.businessLine || 'dragon2028',
+      workspacePath: args.workspacePath,
+      entityName: args.entityName,
+      attributeName: args.attributeName,
+      attributeType: args.attributeType,
+      domainName: args.domainName,
+      columnName: args.columnName,
+      description: args.description,
+      purpose: args.purpose,
+      visibleInForm: args.visibleInForm,
+      applyChanges: args.applyChanges === true,
+    };
+
+    if (!request.workspacePath || !request.entityName || !request.attributeName || !request.attributeType) {
+      throw new Error('workspacePath, entityName, attributeName, and attributeType are required');
+    }
+
+    const result = await this.adnDefinitionManager.addPersistentAttribute(request);
+    const relatedKnowledge = await this.knowledgeSearch.search(
+      request.businessLine,
+      'ADN XML DBF entidad atributos tabla alta formulario persistencia',
+      'best-practices',
+      5
+    );
+
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          ...result,
+          relatedKnowledge: relatedKnowledge.items.map((item) => ({
+            title: item.title,
+            description: item.description,
+            category: item.category,
+          })),
         }, null, 2)
       }]
     };
@@ -430,21 +720,23 @@ export class ToolsHandler {
    * Obtiene el prompt contextual
    */
   private async getContextPrompt(args: any): Promise<ToolResponse> {
-    const { businessLine, projectPath, includeKnowledge = true } = args;
-    
-    if (!businessLine) {
-      throw new Error('businessLine is required');
-    }
+    const { businessLine, projectPath, targetPath, includeKnowledge = true } = args;
 
     let projectContext;
     if (projectPath) {
       projectContext = await this.contextDetector.detectContext(projectPath);
     }
 
+    const resolvedBusinessLine = businessLine || projectContext?.businessLine;
+    if (!resolvedBusinessLine) {
+      throw new Error('businessLine or projectPath is required');
+    }
+
     const contextPrompt = await this.promptsHandler.getContextPrompt(
-      businessLine,
+      resolvedBusinessLine,
       projectContext,
-      includeKnowledge
+      includeKnowledge,
+      targetPath
     );
 
     return {
@@ -568,9 +860,14 @@ export class ToolsHandler {
    */
   private async validateCodeStandards(args: any): Promise<ToolResponse> {
     const { businessLine, code, language } = args;
+    const targetPath = args.targetPath || args.filePath || args.fileName;
     
     if (!businessLine || !code || !language) {
       throw new Error('businessLine, code, and language are required');
+    }
+
+    if (language.toLowerCase().includes('foxpro') || businessLine === 'dragon2028' || businessLine === 'organic') {
+      return this.validateFoxProGuidelines({ businessLine, code, requireNote: false, fileName: args.fileName, targetPath });
     }
 
     const standards = await this.knowledgeSearch.getKnowledgeByCategory(businessLine, 'standards');
@@ -606,19 +903,77 @@ export class ToolsHandler {
   }
 
   /**
+   * Valida lineamientos FoxPro / Dragon2028 / Organic.
+   */
+  private async validateFoxProGuidelines(args: any): Promise<ToolResponse> {
+    const {
+      code,
+      businessLine = 'dragon2028',
+      requireNote = false,
+      fileName,
+      targetPath
+    } = args;
+
+    if (!code) {
+      throw new Error('code is required');
+    }
+
+    const effectiveTargetPath = targetPath || fileName;
+    const targetAssessment = assessProtectedFileTarget(effectiveTargetPath);
+
+    const validation = this.foxproValidator.validate(code, {
+      businessLine,
+      requireNote,
+      fileName,
+      targetPath: effectiveTargetPath
+    });
+
+    const standards = await this.knowledgeSearch.getKnowledgeByCategory(businessLine, 'standards');
+
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          businessLine,
+          fileName,
+          targetPath: effectiveTargetPath,
+          editingPolicy: {
+            canModify: !targetAssessment.isProtected,
+            rule: PROTECTED_FOXPRO_RULE_SUMMARY,
+            targetAssessment
+          },
+          validation,
+          referencedStandards: standards.slice(0, 5).map((standard) => ({
+            title: standard.title,
+            description: standard.description
+          }))
+        }, null, 2)
+      }]
+    };
+  }
+
+  /**
    * Obtiene prompt específico
    */
   private async getSpecificPrompt(args: any): Promise<ToolResponse> {
-    const { businessLine, promptType, context } = args;
+    const { businessLine, promptType, context, projectPath, targetPath } = args;
+    let projectContext;
     
-    if (!businessLine || !promptType) {
-      throw new Error('businessLine and promptType are required');
+    if (projectPath) {
+      projectContext = await this.contextDetector.detectContext(projectPath);
+    }
+
+    const resolvedBusinessLine = businessLine || projectContext?.businessLine;
+    if (!resolvedBusinessLine || !promptType) {
+      throw new Error('businessLine or projectPath, and promptType are required');
     }
 
     const specificPrompt = await this.promptsHandler.getSpecificPrompt(
-      businessLine,
+      resolvedBusinessLine,
       promptType,
-      context
+      context,
+      projectContext,
+      targetPath
     );
 
     return {
@@ -667,10 +1022,14 @@ export class ToolsHandler {
       recommendations.push('No se detectaron tecnologías específicas. Agrega archivos de configuración para mejor detección.');
     }
 
-    if (context.businessLine === 'organic') {
-      recommendations.push('Recuerda aplicar principios de sostenibilidad y eficiencia en tu desarrollo.');
+    if (context.businessLine === 'dragon2028') {
+      recommendations.push('Analiza la solución .vfpsln, el proyecto Organic.BusinessLogic y las soluciones hermanas referenciadas antes de sugerir cambios.');
+      recommendations.push('No propongas lambdas ni encadenamiento de métodos; usa patrones válidos de Visual FoxPro.');
+      recommendations.push('No modifiques archivos .prg con prefijo din_ dentro de generados u Organic.Generated; busca especializaciones en Hooks o BusinessLogic según corresponda.');
+    } else if (context.businessLine === 'organic') {
+      recommendations.push('Ubica cada regla en Nucleo, Dibujante, Generadores, Felino o el producto final antes de proponer cambios.');
     } else if (context.businessLine === 'lince') {
-      recommendations.push('Prioriza performance y velocidad de desarrollo en tus implementaciones.');
+      recommendations.push('Aplica el conocimiento específico de Lince y verifica si comparte framework FoxPro con restricciones comunes.');
     }
 
     return recommendations;
@@ -719,6 +1078,10 @@ export class ToolsHandler {
     
     if (!functionName || !parameters || !formula || !businessLine || !runtime) {
       throw new Error('functionName, parameters, formula, businessLine, and runtime are required');
+    }
+
+    if (businessLine === 'dragon2028') {
+      throw new Error('Dragon2028 usa Visual FoxPro: no corresponde generar funciones lambda. Usa funciones, procedimientos o métodos nombrados.');
     }
 
     const lambdaRequest: LambdaGenerationRequest = {
@@ -1170,10 +1533,26 @@ def lambda_handler(event, context):
 
   private async getBusinessLineTestGuidelines(businessLine: BusinessLine): Promise<string[]> {
     const guidelines = await this.knowledgeSearch.search(businessLine, 'testing guidelines', 'best-practices', 5);
-    return guidelines.items.map(item => item.description);
+    if (guidelines.items.length > 0) {
+      return guidelines.items.map(item => item.description);
+    }
+
+    if (businessLine === 'dragon2028' || businessLine === 'organic') {
+      return [
+        'Ubica el test en el proyecto y carpeta correctos sin tocar código generado.',
+        'Mantén nomenclatura coherente y separa Arrange, Act y Assert con la mínima preparación necesaria.',
+        'Si el caso cruza herencia, valida la especialización y el llamado a dodefault() cuando corresponda.'
+      ];
+    }
+
+    return ['Aplica la guía específica de testing documentada para la línea solicitada.'];
   }
 
   private async getBusinessLineLambdaGuidelines(businessLine: BusinessLine): Promise<string[]> {
+    if (businessLine === 'dragon2028') {
+      return ['Dragon2028 no usa lambdas nativamente en Visual FoxPro; reemplazar por funciones, procedimientos o métodos nombrados.'];
+    }
+
     const guidelines = await this.knowledgeSearch.search(businessLine, 'lambda serverless guidelines', 'best-practices', 5);
     return guidelines.items.map(item => item.description);
   }
@@ -1277,7 +1656,7 @@ def lambda_handler(event, context):
     const content = `**********************************************************************
 * ${businessLine.toUpperCase()} Test Group: ${testGroupName}
 * ${description || 'Test group for ' + testGroupName}
-* Generated by MCP Organic/Lince
+* Generated by MCP knowledge server
 **********************************************************************
 
 Define Class ${testGroupName} as FxuTestCase OF FxuTestCase.prg
@@ -1286,21 +1665,23 @@ Define Class ${testGroupName} as FxuTestCase OF FxuTestCase.prg
 	Local this as ${testGroupName} of ${testGroupName}.prg
 	#ENDIF
 	
+  loSistemaPrueba = .Null.
+	
 	*---------------------------------
-	* Setup method - Initialize test environment
-	Function Setup
-		* ${businessLine.toUpperCase()} specific configuration
+  Function Setup() as Void
+  NOTE Configura el entorno minimo de prueba para ${businessLine.toUpperCase()} ;
+    sin modificar archivos generados ni asumir caracteristicas externas al framework
 		${this.getFoxProSetupByBusinessLine(businessLine)}
 	EndFunc
 	
 	*---------------------------------
-	* TearDown method - Clean up test environment  
-	Function TearDown
-		* Clean up resources after tests
+  Function TearDown() as Void
+  NOTE Libera el entorno de prueba y restablece el estado usado por el caso ;
+    sin dejar dependencias residuales para otras pruebas
 		${this.getFoxProTearDownByBusinessLine(businessLine)}
-	endfunc	
+  EndFunc	
 
-enddefine
+EndDefine
 `;
 
     return {
@@ -1326,7 +1707,9 @@ enddefine
 	*-----------------------------------------------------------------------------------------
 	* ${description || methodName}
 	* ${businessLine.toUpperCase()} Test Method
-	Function ${methodName}
+  Function ${methodName}() as Void
+  NOTE Ejecuta un caso de prueba alineado con ${businessLine.toUpperCase()} ;
+    sobre una unidad acotada y verificable
 		
 		* Arrange (Preparar)
 		* ${this.getFoxProArrangeComment(businessLine)}
@@ -1337,7 +1720,7 @@ enddefine
 		* Assert (Afirmar)
 		* ${this.getFoxProAssertComment(businessLine)}
 		
-	endfunc
+  EndFunc
 `;
 
     return {
@@ -1372,9 +1755,11 @@ ${request.testDirectory}/
 - Linux/Mac: \`mkdir -p "${request.testDirectory}/test"\`
 
 ## Business Line: ${request.businessLine.toUpperCase()}
-${request.businessLine === 'organic' ? 
-  '- Focus on sustainable and maintainable test structure' : 
-  '- Focus on high-performance and agile test structure'
+${request.businessLine === 'dragon2028'
+  ? '- Focus on Organic.BusinessLogic, tests aislados y reglas de herencia del framework'
+  : request.businessLine === 'organic'
+    ? '- Focus on the monolithic Organic structure without touching generated code'
+    : '- Focus on the documented testing conventions for the selected line'
 }
 `;
 
@@ -1390,65 +1775,95 @@ ${request.businessLine === 'organic' ?
    * Obtiene configuración de Setup específica por línea de negocio
    */
   private getFoxProSetupByBusinessLine(businessLine: BusinessLine): string {
-    if (businessLine === 'organic') {
-      return `goParametros.Felino.GestionDeVentas.ControlDeSaldosNegativosDeCaja = 1
-		goParametros.Felino.Sugerencias.CodigoDeValorSugeridoParaVuelto = "0"
-		goParametros.Felino.Sugerencias.CodigoValorUtilizadoAlFinalizarElComprobante = ""
-		* ORGANIC: Configuración sostenible y eficiente`;
-    } else {
+    if (businessLine === 'dragon2028' || businessLine === 'organic') {
+      return `		Dodefault()
+		This.loSistemaPrueba = CreateObject( 'Empty' )
+		* Mantener el setup chico y sin tocar din_`;
+    }
+
+    if (businessLine === 'lince') {
       return `goParametros.Lince.Performance.OptimizacionConsultas = 1
 		goParametros.Lince.Cache.HabilitarCacheRapido = .T.
 		goParametros.Lince.Velocidad.ModoAltaVelocidad = .T.
 		* LINCE: Configuración de alta performance`;
     }
+
+    return `		Dodefault()`;
   }
 
   /**
    * Obtiene configuración de TearDown específica por línea de negocio
    */
   private getFoxProTearDownByBusinessLine(businessLine: BusinessLine): string {
-    if (businessLine === 'organic') {
-      return `* ORGANIC: Limpieza eficiente de recursos
-		* Cerrar conexiones de manera sostenible
-		* Liberar memoria de forma responsable`;
-    } else {
+    if (businessLine === 'dragon2028' || businessLine === 'organic') {
+      return `		This.loSistemaPrueba = .Null.
+		Dodefault()`;
+    }
+
+    if (businessLine === 'lince') {
       return `* LINCE: Limpieza rápida y eficiente
 		* Optimizar liberación de recursos
 		* Mantener alta velocidad en cleanup`;
     }
+
+    return `		Dodefault()`;
   }
 
   /**
    * Obtiene comentarios de Arrange específicos por línea de negocio
    */
   private getFoxProArrangeComment(businessLine: BusinessLine): string {
+    if (businessLine === 'dragon2028') {
+      return 'Preparar la entidad, servicio o controlador en la capa correcta y sin tocar codigo generado';
+    }
+
     if (businessLine === 'organic') {
-      return 'Preparar datos de prueba de manera sostenible y eficiente';
-    } else {
+      return 'Preparar datos de prueba sobre el subproyecto correcto del monolito y sin modificar din_';
+    }
+
+    if (businessLine === 'lince') {
       return 'Preparar datos de prueba optimizando para velocidad';
     }
+
+    return 'Preparar datos de prueba mínimos y explícitos';
   }
 
   /**
    * Obtiene comentarios de Act específicos por línea de negocio
    */
   private getFoxProActComment(businessLine: BusinessLine): string {
+    if (businessLine === 'dragon2028') {
+      return 'Ejecutar la unidad bajo prueba respetando herencia, dodefault() y restricciones del lenguaje';
+    }
+
     if (businessLine === 'organic') {
-      return 'Ejecutar la funcionalidad con impacto mínimo en recursos';
-    } else {
+      return 'Ejecutar la funcionalidad sobre la especialización correcta del framework';
+    }
+
+    if (businessLine === 'lince') {
       return 'Ejecutar la funcionalidad con máximo rendimiento';
     }
+
+    return 'Ejecutar la funcionalidad bajo prueba';
   }
 
   /**
    * Obtiene comentarios de Assert específicos por línea de negocio
    */
   private getFoxProAssertComment(businessLine: BusinessLine): string {
+    if (businessLine === 'dragon2028') {
+      return 'Validar el comportamiento observable, la capa afectada y que la especialización quede cubierta';
+    }
+
     if (businessLine === 'organic') {
-      return 'Validar resultados con verificaciones sostenibles y completas';
-    } else {
+      return 'Validar que la regla quede aplicada en la clase o subproyecto correctos';
+    }
+
+    if (businessLine === 'lince') {
       return 'Validar resultados con verificaciones rápidas y precisas';
     }
+
+    return 'Validar el resultado esperado';
   }
 
   /**
@@ -1463,9 +1878,12 @@ ${request.businessLine === 'organic' ?
       '5. Follow coding standards for ' + request.businessLine.toUpperCase()
     ];
 
-    if (request.businessLine === 'organic') {
-      baseInstructions.push('6. Implement sustainable testing practices');
-      baseInstructions.push('7. Optimize resource usage in tests');
+    if (request.businessLine === 'dragon2028') {
+      baseInstructions.push('6. Ubica los tests en la solución correcta y verifica referencias a Organic.BusinessLogic.');
+      baseInstructions.push('7. No uses generados/din_*.prg como punto de edición; prueba sobre especializaciones y hooks.');
+    } else if (request.businessLine === 'organic') {
+      baseInstructions.push('6. Ubica los tests según el subproyecto del monolito al que pertenece la regla.');
+      baseInstructions.push('7. No modifiques código generado para adaptar el caso de prueba.');
     } else {
       baseInstructions.push('6. Implement high-performance testing practices');
       baseInstructions.push('7. Optimize execution speed in tests');
@@ -1496,12 +1914,23 @@ ${request.businessLine === 'organic' ?
     
     // Si no hay guías específicas, proporcionar guías por defecto
     if (guidelines.items.length === 0) {
+      if (businessLine === 'dragon2028') {
+        return [
+          'Use nombres de test descriptivos y respetando ASCII.',
+          'Ubica la regla bajo prueba en Organic.BusinessLogic de la solución o solución hermana correcta.',
+          'No modifiques archivos .prg con prefijo din_ dentro de generados u Organic.Generated.',
+          'Evita dependencias implícitas del workspace; prepara el estado mínimo necesario.',
+          'Si la regla depende de herencia, cubre la cadena base y la especialización.'
+        ];
+      }
+
       if (businessLine === 'organic') {
         return [
           'Use descriptive test method names with zTestU_ prefix',
-          'Implement sustainable resource management in tests', 
+          'Ubica el test en el subproyecto del monolito que contiene la regla.',
+          'No modifiques código generado como parte del test.',
           'Focus on maintainable and clear test code',
-          'Minimize environmental impact of test execution',
+          'Usa dodefault() cuando el comportamiento heredado forme parte del caso.',
           'Ensure comprehensive but efficient test coverage'
         ];
       } else {
@@ -1516,5 +1945,23 @@ ${request.businessLine === 'organic' ?
     }
     
     return guidelines.items.map(item => item.description);
+  }
+
+  private buildDragonWorkspaceRecommendations(analysis: { projects: Array<{ kind: string }>; siblingSolutions: Array<{ name: string; exists: boolean }>; }): string[] {
+    const recommendations: string[] = [];
+    const hasBusinessLogic = analysis.projects.some((project) => project.kind === 'business-logic');
+    const missingSiblings = analysis.siblingSolutions.filter((solution) => !solution.exists);
+
+    if (hasBusinessLogic) {
+      recommendations.push('Tomar Organic.BusinessLogic como punto de entrada para navegar reglas de negocio de la solución actual.');
+    }
+
+    if (missingSiblings.length > 0) {
+      recommendations.push(`Faltan soluciones hermanas esperadas en disco: ${missingSiblings.map((solution) => solution.name).join(', ')}.`);
+    }
+
+    recommendations.push('Distinguir siempre entre BusinessLogic editable, Hooks extensibles y generados/din_*.prg no editables.');
+
+    return recommendations;
   }
 }

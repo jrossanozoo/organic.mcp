@@ -1,619 +1,659 @@
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import { glob } from 'glob';
-import { BusinessLine, ProjectContext, DetectionRule } from '../types';
+import {
+	BusinessLine,
+	DetectionRule,
+	DragonSiblingSolution,
+	DragonSolutionAnalysis,
+	DragonSolutionProject,
+	ProjectContext,
+} from '../types';
 
 /**
  * Detector de contexto para identificar automáticamente la línea de negocio
- * basándose en la estructura del proyecto, archivos y contenido.
+ * y analizar workspaces Dragon2028 basados en .vfpsln/.vfpproj.
  */
 export class ContextDetector {
-  private knowledgeBasePath: string;
-  
-  constructor(knowledgeBasePath: string = './src/knowledge') {
-    this.knowledgeBasePath = knowledgeBasePath;
-  }
-  private detectionRules: DetectionRule[] = [
-    // ==================================================================
-    // REGLAS DE DETECCIÓN PARA FOXPRO Y VISUAL FOXPRO
-    // Personalizable: Añadir más extensiones o patrones específicos
-    // ==================================================================
-    {
-      name: 'FoxPro Organic Detection',
-      businessLine: 'organic',
-      patterns: {
-        // Extensiones principales de FoxPro
-        files: ['*.prg', '*.vcx', '*.scx', '*.dbf', '*.frx', '*.lbx', '*.mnx'],
-        // Directorios específicos del proyecto FoxPro
-        directories: ['Nucleo', 'Felino', 'Dibujante', 'Generadores', 'ColorYTalle'],
-        // Contenido típico de archivos FoxPro ORGANIC
-        content: [
-          'organic', 'eco', 'sostenible', 'eficiente', 'natural',
-          'Define Class', 'EndDefine', 'FxuTestCase', 'goParametros.Organic',
-          'This.', 'EndFunc', 'Function', 'Local ', 'Set ', 'Select '
-        ]
-      },
-      weight: 120 // Mayor peso para detección específica de FoxPro
-    },
-    {
-      name: 'FoxPro Lince Detection', 
-      businessLine: 'lince',
-      patterns: {
-        // Extensiones principales de FoxPro
-        files: ['*.prg', '*.vcx', '*.scx', '*.dbf', '*.frx', '*.lbx', '*.mnx'],
-        // Directorios específicos del proyecto FoxPro
-        directories: ['Nucleo', 'Felino', 'Dibujante', 'Generadores', 'ColorYTalle'],
-        // Contenido típico de archivos FoxPro LINCE
-        content: [
-          'lince', 'performance', 'velocidad', 'rapido', 'optimizado',
-          'Define Class', 'EndDefine', 'FxuTestCase', 'goParametros.Lince',
-          'This.', 'EndFunc', 'Function', 'Local ', 'Set ', 'Select '
-        ]
-      },
-      weight: 120 // Mayor peso para detección específica de FoxPro
-    },
-    // ==================================================================
-    // REGLAS ESPECÍFICAS POR DIRECTORIO FOXPRO
-    // Personalizable: Añadir lógica específica para cada directorio
-    // ==================================================================
-    {
-      name: 'Nucleo Directory Detection',
-      businessLine: 'organic', // Default, puede cambiar según contenido
-      patterns: {
-        directories: ['Nucleo', 'nucleo', 'NUCLEO'],
-        files: ['Nucleo/*.prg', 'nucleo/*.prg'],
-        content: ['nucleo', 'core', 'base', 'fundamental']
-      },
-      weight: 90
-    },
-    {
-      name: 'Felino Directory Detection', 
-      businessLine: 'lince', // Felino sugiere LINCE por asociación
-      patterns: {
-        directories: ['Felino', 'felino', 'FELINO'],
-        files: ['Felino/*.prg', 'felino/*.prg'],
-        content: ['felino', 'cat', 'feline', 'agil', 'rapido']
-      },
-      weight: 90
-    },
-    {
-      name: 'Dibujante Directory Detection',
-      businessLine: 'organic', // Default para UI/Graphics
-      patterns: {
-        directories: ['Dibujante', 'dibujante', 'DIBUJANTE'],
-        files: ['Dibujante/*.scx', 'Dibujante/*.vcx', 'dibujante/*.frx'],
-        content: ['dibujante', 'draw', 'graphic', 'form', 'report']
-      },
-      weight: 85
-    },
-    {
-      name: 'Generadores Directory Detection',
-      businessLine: 'organic', // Default para generación de código
-      patterns: {
-        directories: ['Generadores', 'generadores', 'GENERADORES'],
-        files: ['Generadores/*.prg', 'generadores/*.prg'],
-        content: ['generador', 'generate', 'create', 'build', 'template']
-      },
-      weight: 85
-    },
-    {
-      name: 'ColorYTalle Directory Detection',
-      businessLine: 'organic', // Default para configuración de UI
-      patterns: {
-        directories: ['ColorYTalle', 'colorytalle', 'COLORYTALLE'],
-        files: ['ColorYTalle/*.prg', 'ColorYTalle/*.vcx'],
-        content: ['color', 'talle', 'size', 'theme', 'style', 'appearance']
-      },
-      weight: 85
-    },
-    // ==================================================================
-    // REGLAS GENERALES DE DETECCIÓN (Existentes)
-    // Personalizable: Modificar según necesidades del proyecto
-    // ==================================================================
-    {
-      name: 'Organic Package Detection',
-      businessLine: 'organic',
-      patterns: {
-        packageNames: ['@organic/', 'organic-'],
-        directories: ['organic', 'org', 'organic-*'],
-        files: ['organic.config.js', 'organic.json', '.organic'],
-        content: ['organic', 'bio', 'natural', 'eco']
-      },
-      weight: 100
-    },
-    {
-      name: 'Lince Package Detection',
-      businessLine: 'lince',
-      patterns: {
-        packageNames: ['@lince/', 'lince-'],
-        directories: ['lince', 'lynx', 'lince-*'],
-        files: ['lince.config.js', 'lince.json', '.lince'],
-        content: ['lince', 'lynx', 'predator', 'hunt']
-      },
-      weight: 100
-    },
-    {
-      name: 'Organic Framework Detection',
-      businessLine: 'organic',
-      patterns: {
-        files: ['package.json'],
-        content: ['"@organic', 'organic-framework', 'organic-api']
-      },
-      weight: 80
-    },
-    {
-      name: 'Lince Framework Detection',
-      businessLine: 'lince',
-      patterns: {
-        files: ['package.json'],
-        content: ['"@lince', 'lince-framework', 'lince-api']
-      },
-      weight: 80
-    }
-  ];
+	private knowledgeBasePath: string;
 
-  /**
-   * Detecta el contexto del proyecto basándose en la ruta proporcionada
-   */
-  async detectContext(projectPath: string): Promise<ProjectContext> {
-    if (!fs.existsSync(projectPath)) {
-      throw new Error(`Project path does not exist: ${projectPath}`);
-    }
+	private detectionRules: DetectionRule[] = [
+		{
+			name: 'Dragon2028 Solution Detection',
+			businessLine: 'dragon2028',
+			patterns: {
+				files: ['*.vfpsln', '**/*.vfpproj'],
+				directories: ['Organic.BusinessLogic', 'Organic.Generated', 'Organic.Hooks'],
+				content: ['<Solution Version=', '<StartupProject>', '<ProjectReference', '<AppReference'],
+			},
+			weight: 160,
+		},
+		{
+			name: 'Organic Monolith Detection',
+			businessLine: 'organic',
+			patterns: {
+				files: ['**/*.prg', '**/*.dbf'],
+				directories: ['Nucleo', 'Dibujante', 'Generadores', 'Felino', 'ColorYTalle', 'ZL'],
+				content: ['define class', 'enddefine', 'dodefault()', 'din_', 'ent_', 'kontroler', 'oad'],
+			},
+			weight: 120,
+		},
+		{
+			name: 'Lince Repository Detection',
+			businessLine: 'lince',
+			patterns: {
+				files: ['**/*.prg', '**/*.vcx', '**/*.scx'],
+				directories: ['Lince', 'lince', 'lynx'],
+				content: ['lince', 'lynx', 'performance', 'throughput', 'cache'],
+			},
+			weight: 90,
+		},
+	];
 
-    const scores: Record<BusinessLine, number> = {
-      organic: 0,
-      lince: 0
-    };
+	constructor(knowledgeBasePath: string = './src/knowledge') {
+		this.knowledgeBasePath = knowledgeBasePath;
+	}
 
-    const technologies: string[] = [];
+	async detectContext(projectPath: string): Promise<ProjectContext> {
+		const normalizedPath = await this.resolveProjectPath(projectPath);
+		const scores: Record<BusinessLine, number> = {
+			dragon2028: 0,
+			organic: 0,
+			lince: 0,
+		};
+		const markers = new Set<string>();
+		const solutionFiles = await this.findSolutionFiles(normalizedPath);
 
-    // Ejecutar reglas de detección
-    for (const rule of this.detectionRules) {
-      const ruleScore = await this.evaluateRule(rule, projectPath);
-      scores[rule.businessLine] += ruleScore;
-    }
+		if (solutionFiles.length > 0) {
+			scores.dragon2028 += 180;
+			markers.add('dragon2028:vfpsln');
+		}
 
-    // Detectar tecnologías
-    const detectedTechs = await this.detectTechnologies(projectPath);
-    technologies.push(...detectedTechs);
+		if (await this.hasFiles(normalizedPath, ['**/*.vfpproj'])) {
+			scores.dragon2028 += 120;
+			markers.add('dragon2028:vfpproj');
+		}
 
-    // Determinar línea de negocio ganadora
-    const businessLine = scores.organic > scores.lince ? 'organic' : 'lince';
-    const confidence = Math.max(scores.organic, scores.lince) / 100;
+		if (await this.hasDirectories(normalizedPath, ['Organic.BusinessLogic', 'Organic.Generated', 'Organic.Hooks'])) {
+			scores.dragon2028 += 90;
+			markers.add('dragon2028:solution-projects');
+		}
 
-    return {
-      businessLine,
-      projectPath,
-      technologies,
-      confidence: Math.min(confidence, 1.0)
-    };
-  }
+		if (await this.hasDirectories(normalizedPath, ['Nucleo', 'Dibujante', 'Generadores', 'Felino'])) {
+			scores.organic += 110;
+			markers.add('organic:subprojects');
+		}
 
-  /**
-   * Evalúa una regla específica de detección
-   */
-  private async evaluateRule(rule: DetectionRule, projectPath: string): Promise<number> {
-    let score = 0;
+		if (await this.hasFiles(normalizedPath, ['**/*.dbf'])) {
+			scores.organic += 70;
+			markers.add('organic:dbf');
+		}
 
-    // Verificar archivos específicos
-    if (rule.patterns.files) {
-      for (const filePattern of rule.patterns.files) {
-        const files = await glob(filePattern, { cwd: projectPath });
-        if (files.length > 0) {
-          score += rule.weight * 0.3;
-        }
-      }
-    }
+		for (const rule of this.detectionRules) {
+			const ruleScore = await this.evaluateRule(rule, normalizedPath);
+			scores[rule.businessLine] += ruleScore;
+		}
 
-    // Verificar directorios
-    if (rule.patterns.directories) {
-      for (const dirPattern of rule.patterns.directories) {
-        const dirs = await glob(dirPattern, { cwd: projectPath });
-        const filteredDirs = dirs.filter(async (path) => {
-          const fs = await import('fs/promises');
-          const stat = await fs.stat(`${projectPath}/${path}`);
-          return stat.isDirectory();
-        });
-        if (filteredDirs.length > 0) {
-          score += rule.weight * 0.2;
-        }
-      }
-    }
+		const technologies = await this.detectTechnologies(normalizedPath);
+		const businessLine = this.pickWinner(scores);
+		const confidence = this.calculateConfidence(scores, businessLine);
 
-    // Verificar contenido de archivos
-    if (rule.patterns.content) {
-      const contentScore = await this.checkFileContent(projectPath, rule.patterns.content);
-      score += contentScore * rule.weight * 0.3;
-    }
+		return {
+			businessLine,
+			projectPath: normalizedPath,
+			projectType: this.detectProjectType(businessLine, solutionFiles),
+			technologies,
+			confidence,
+			solutionFiles,
+			markers: Array.from(markers),
+		};
+	}
 
-    // Verificar nombres de paquetes en package.json
-    if (rule.patterns.packageNames) {
-      const packageScore = await this.checkPackageNames(projectPath, rule.patterns.packageNames);
-      score += packageScore * rule.weight * 0.2;
-    }
+	async analyzeDragonWorkspace(workspacePath: string): Promise<DragonSolutionAnalysis | null> {
+		const normalizedPath = await this.resolveProjectPath(workspacePath);
+		const solutionFiles = await this.findSolutionFiles(normalizedPath);
 
-    return score;
-  }
+		if (solutionFiles.length === 0) {
+			return null;
+		}
 
-  /**
-   * Verifica contenido de archivos clave
-   */
-  private async checkFileContent(projectPath: string, searchTerms: string[]): Promise<number> {
-    const keyFiles = ['package.json', 'README.md', 'tsconfig.json', '.env'];
-    let matchScore = 0;
+		const solutionFile = this.choosePrimarySolution(solutionFiles, normalizedPath);
+		const solutionDirectory = path.dirname(solutionFile);
+		const solutionContent = await fs.readFile(solutionFile, 'utf-8');
+		const startupProject = this.extractSingleTag(solutionContent, 'StartupProject');
+		const projectEntries = this.extractProjects(solutionContent);
 
-    for (const fileName of keyFiles) {
-      const filePath = path.join(projectPath, fileName);
-      if (fs.existsSync(filePath)) {
-        try {
-          const content = await fs.readFile(filePath, 'utf-8');
-          const lowerContent = content.toLowerCase();
-          
-          for (const term of searchTerms) {
-            if (lowerContent.includes(term.toLowerCase())) {
-              matchScore += 0.1;
-            }
-          }
-        } catch (error) {
-          // Ignorar errores de lectura de archivo
-        }
-      }
-    }
+		const projects: DragonSolutionProject[] = [];
+		const siblingSolutionsMap = new Map<string, DragonSiblingSolution>();
 
-    return Math.min(matchScore, 1.0);
-  }
+		for (const projectEntry of projectEntries) {
+			const absPath = path.resolve(solutionDirectory, projectEntry.relativePath);
+			const projectDetails = await this.parseProjectFile(absPath);
+			const project: DragonSolutionProject = {
+				guid: projectEntry.guid,
+				relativePath: projectEntry.relativePath,
+				absPath,
+				isAvailable: projectEntry.isAvailable,
+				kind: this.classifyProjectKind(projectEntry.relativePath),
+				outputType: projectDetails.outputType,
+				startupObject: projectDetails.startupObject,
+				assemblyName: projectDetails.assemblyName,
+				appReferences: projectDetails.appReferences,
+				projectReferences: projectDetails.projectReferences,
+			};
 
-  /**
-   * Verifica nombres de paquetes en package.json
-   */
-  private async checkPackageNames(projectPath: string, packagePatterns: string[]): Promise<number> {
-    const packageJsonPath = path.join(projectPath, 'package.json');
-    
-    if (!fs.existsSync(packageJsonPath)) {
-      return 0;
-    }
+			projects.push(project);
 
-    try {
-      const packageJson = await fs.readJSON(packageJsonPath);
-      const allDependencies = {
-        ...packageJson.dependencies,
-        ...packageJson.devDependencies,
-        ...packageJson.peerDependencies
-      };
+			for (const appReference of project.appReferences) {
+				const solutionName = appReference.replace(/\.app$/i, '');
+				const siblingFolder = path.resolve(solutionDirectory, '..', solutionName);
+				const siblingSolutionPath = path.join(siblingFolder, `${solutionName}.vfpsln`);
+				const businessLogicPath = path.join(siblingFolder, 'Organic.BusinessLogic');
 
-      let matchScore = 0;
-      for (const pattern of packagePatterns) {
-        for (const depName of Object.keys(allDependencies)) {
-          if (depName.includes(pattern)) {
-            matchScore += 0.2;
-          }
-        }
-      }
+				siblingSolutionsMap.set(solutionName, {
+					name: solutionName,
+					role: this.classifySiblingRole(solutionName),
+					solutionPath: siblingSolutionPath,
+					businessLogicPath,
+					exists: await fs.pathExists(siblingSolutionPath),
+				});
+			}
+		}
 
-      return Math.min(matchScore, 1.0);
-    } catch (error) {
-      return 0;
-    }
-  }
+		const relatedBusinessLogicPaths = new Set<string>();
+		for (const project of projects) {
+			if (project.kind === 'business-logic') {
+				relatedBusinessLogicPaths.add(path.dirname(project.absPath));
+			}
+		}
 
-  /**
-   * Detecta tecnologías utilizadas en el proyecto
-   */
-  private async detectTechnologies(projectPath: string): Promise<string[]> {
-    const technologies: string[] = [];
-    const packageJsonPath = path.join(projectPath, 'package.json');
+		for (const sibling of siblingSolutionsMap.values()) {
+			if (await fs.pathExists(sibling.businessLogicPath)) {
+				relatedBusinessLogicPaths.add(sibling.businessLogicPath);
+			}
+		}
 
-    if (fs.existsSync(packageJsonPath)) {
-      try {
-        const packageJson = await fs.readJSON(packageJsonPath);
-        const allDeps = {
-          ...packageJson.dependencies,
-          ...packageJson.devDependencies
-        };
+		return {
+			workspacePath: normalizedPath,
+			solutionFile,
+			startupProject: startupProject || undefined,
+			projects,
+			siblingSolutions: Array.from(siblingSolutionsMap.values()),
+			relatedBusinessLogicPaths: Array.from(relatedBusinessLogicPaths),
+			notes: [
+				'Los archivos .prg con prefijo din_ dentro de generados u Organic.Generated no deben modificarse.',
+				'Organic.BusinessLogic es la carpeta principal para buscar reglas de negocio en cada solución.',
+				'Las referencias AppReference modelan dependencias hacia soluciones hermanas al mismo nivel del workspace base.',
+			],
+		};
+	}
 
-        // Detectar frameworks y tecnologías comunes
-        const techMap: Record<string, string> = {
-          'react': 'React',
-          'vue': 'Vue.js',
-          'angular': 'Angular',
-          'express': 'Express.js',
-          'nestjs': 'NestJS',
-          'next': 'Next.js',
-          'nuxt': 'Nuxt.js',
-          'typescript': 'TypeScript',
-          'webpack': 'Webpack',
-          'vite': 'Vite',
-          'jest': 'Jest',
-          'cypress': 'Cypress',
-          'prisma': 'Prisma',
-          'mongoose': 'Mongoose',
-          'graphql': 'GraphQL'
-        };
+	async detectTechnologies(projectPath: string): Promise<string[]> {
+		const technologies = new Set<string>();
+		const packageJsonPath = path.join(projectPath, 'package.json');
 
-        for (const [key, tech] of Object.entries(techMap)) {
-          if (Object.keys(allDeps).some(dep => dep.includes(key))) {
-            technologies.push(tech);
-          }
-        }
-      } catch (error) {
-        // Ignorar errores de parsing
-      }
-    }
+		if (fs.existsSync(packageJsonPath)) {
+			try {
+				const packageJson = await fs.readJSON(packageJsonPath);
+				const allDependencies = {
+					...packageJson.dependencies,
+					...packageJson.devDependencies,
+				};
 
-    // Detectar por archivos de configuración
-    const configFiles: Record<string, string> = {
-      'tsconfig.json': 'TypeScript',
-      'webpack.config.js': 'Webpack',
-      'vite.config.js': 'Vite',
-      'jest.config.js': 'Jest',
-      'cypress.json': 'Cypress',
-      'docker-compose.yml': 'Docker',
-      'Dockerfile': 'Docker'
-    };
+				const techMap: Record<string, string> = {
+					express: 'Express.js',
+					typescript: 'TypeScript',
+					jest: 'Jest',
+					winston: 'Winston',
+					'@modelcontextprotocol/sdk': 'MCP',
+				};
 
-    for (const [file, tech] of Object.entries(configFiles)) {
-      if (fs.existsSync(path.join(projectPath, file))) {
-        if (!technologies.includes(tech)) {
-          technologies.push(tech);
-        }
-      }
-    }
+				for (const [dependency, technology] of Object.entries(techMap)) {
+					if (Object.prototype.hasOwnProperty.call(allDependencies, dependency)) {
+						technologies.add(technology);
+					}
+				}
+			} catch {
+				// Ignorar problemas de lectura de package.json.
+			}
+		}
 
-    return technologies;
-  }
+		if (await this.hasFiles(projectPath, ['**/*.prg', '**/*.vcx', '**/*.scx'])) {
+			technologies.add('Visual FoxPro');
+		}
 
-  /**
-   * Detecta el contexto basándose en variables de entorno o configuración manual
-   */
-  detectFromEnvironment(): BusinessLine | null {
-    const envBusinessLine = process.env.BUSINESS_LINE;
-    if (envBusinessLine === 'organic' || envBusinessLine === 'lince') {
-      return envBusinessLine;
-    }
-    return null;
-  }
+		if (await this.hasFiles(projectPath, ['*.vfpsln', '**/*.vfpproj'])) {
+			technologies.add('dovfp');
+		}
 
-  /**
-   * Carga el contexto específico para Copilot integration
-   * NUEVO: Carga automática de archivos de contexto .md
-   */
-  async loadContextForCopilot(businessLine: BusinessLine): Promise<string> {
-    const contextPath = path.join(
-      this.knowledgeBasePath, 
-      businessLine, 
-      'context', 
-      `${businessLine}-context.md`
-    );
-    
-    try {
-      if (fs.existsSync(contextPath)) {
-        const contextContent = await fs.readFile(contextPath, 'utf-8');
-        return contextContent;
-      }
-    } catch (error) {
-      console.warn(`Could not load context for ${businessLine}: ${error}`);
-    }
-    
-    return this.getDefaultContext(businessLine);
-  }
+		if (await this.hasFiles(projectPath, ['**/*.dbf'])) {
+			technologies.add('DBF');
+		}
 
-  /**
-   * Análisis de repositorio de código fuente para aprendizaje
-   * NUEVO: Analiza el código fuente para extraer patrones
-   */
-  async analyzeSourceRepository(businessLine: BusinessLine): Promise<any> {
-    const sourceRepoPath = path.join(
-      this.knowledgeBasePath, 
-      businessLine, 
-      'source-repository'
-    );
-    
-    if (!fs.existsSync(sourceRepoPath)) {
-      return { patterns: [], styles: [], architectures: [] };
-    }
+		if (await this.hasFiles(projectPath, ['**/*.xml'])) {
+			technologies.add('XML');
+		}
 
-    const analysis = {
-      patterns: await this.extractCodePatterns(sourceRepoPath),
-      styles: await this.extractCodingStyles(sourceRepoPath),
-      architectures: await this.extractArchitectures(sourceRepoPath),
-      sourceFiles: await this.inventorySourceFiles(sourceRepoPath)
-    };
+		const configFiles: Record<string, string> = {
+			'docker-compose.yml': 'Docker',
+			'Dockerfile': 'Docker',
+			'tsconfig.json': 'TypeScript',
+		};
 
-    return analysis;
-  }
+		for (const [fileName, technology] of Object.entries(configFiles)) {
+			if (await fs.pathExists(path.join(projectPath, fileName))) {
+				technologies.add(technology);
+			}
+		}
 
-  /**
-   * Extrae patrones de código de archivos .prg, .vcx, .scx
-   * PERSONALIZABLE: Añadir más extensiones según necesidades
-   */
-  private async extractCodePatterns(sourceRepoPath: string): Promise<string[]> {
-    const patterns: string[] = [];
-    const foxproFiles = await glob('**/*.{prg,vcx,scx}', { cwd: sourceRepoPath });
-    
-    for (const file of foxproFiles) {
-      const filePath = path.join(sourceRepoPath, file);
-      try {
-        const content = await fs.readFile(filePath, 'utf-8');
-        
-        // Extraer patrones específicos de FoxPro
-        const foundPatterns = this.extractFoxProPatterns(content);
-        patterns.push(...foundPatterns);
-      } catch (error) {
-        // Ignorar errores de lectura
-      }
-    }
-    
-    return [...new Set(patterns)]; // Eliminar duplicados
-  }
+		return Array.from(technologies);
+	}
 
-  /**
-   * Extrae patrones específicos de FoxPro
-   * PERSONALIZABLE: Añadir más patrones según tu código
-   */
-  private extractFoxProPatterns(content: string): string[] {
-    const patterns: string[] = [];
-    const lowerContent = content.toLowerCase();
-    
-    // Patrones de definición de clase
-    if (lowerContent.includes('define class')) {
-      patterns.push('CLASS_DEFINITION');
-    }
-    
-    // Patrones ORGANIC
-    if (lowerContent.includes('* organic:')) {
-      patterns.push('ORGANIC_COMMENT_PATTERN');
-    }
-    if (lowerContent.includes('goparametros.organic')) {
-      patterns.push('ORGANIC_PARAMETER_USAGE');
-    }
-    if (lowerContent.includes('pool')) {
-      patterns.push('OBJECT_POOL_PATTERN');
-    }
-    if (lowerContent.includes('reutiliz')) {
-      patterns.push('REUSE_PATTERN');
-    }
-    
-    // Patrones LINCE
-    if (lowerContent.includes('* lince:') || lowerContent.includes('* speed:')) {
-      patterns.push('LINCE_COMMENT_PATTERN');
-    }
-    if (lowerContent.includes('goparametros.lince')) {
-      patterns.push('LINCE_PARAMETER_USAGE');
-    }
-    if (lowerContent.includes('benchmark') || lowerContent.includes('throughput')) {
-      patterns.push('PERFORMANCE_MEASUREMENT_PATTERN');
-    }
-    if (lowerContent.includes('cache')) {
-      patterns.push('AGGRESSIVE_CACHE_PATTERN');
-    }
-    
-    // Patrones de estructura FoxPro
-    if (lowerContent.includes('function ') && lowerContent.includes('endfunc')) {
-      patterns.push('FUNCTION_DEFINITION');
-    }
-    if (lowerContent.includes('this.')) {
-      patterns.push('OBJECT_REFERENCE_PATTERN');
-    }
-    if (lowerContent.includes('local ')) {
-      patterns.push('LOCAL_VARIABLE_PATTERN');
-    }
-    
-    return patterns;
-  }
+	detectFromEnvironment(): BusinessLine | null {
+		const envBusinessLine = process.env.BUSINESS_LINE;
+		if (envBusinessLine === 'dragon2028' || envBusinessLine === 'organic' || envBusinessLine === 'lince') {
+			return envBusinessLine;
+		}
+		return null;
+	}
 
-  /**
-   * Extrae estilos de codificación
-   */
-  private async extractCodingStyles(sourceRepoPath: string): Promise<any> {
-    const styles = {
-      namingConventions: [],
-      commentStyles: [],
-      indentationStyle: 'unknown',
-      functionStructure: 'unknown'
-    };
-    
-    // Implementar análisis de estilo basado en archivos fuente
-    // Por ahora retornar estructura básica
-    // TODO: Analizar archivos en sourceRepoPath para extraer estilos
-    console.log(`Analyzing coding styles in: ${sourceRepoPath}`);
-    return styles;
-  }
+	async loadContextForCopilot(businessLine: BusinessLine): Promise<string> {
+		const contextPath = path.join(
+			this.knowledgeBasePath,
+			businessLine,
+			'context',
+			`${businessLine}-context.md`
+		);
 
-  /**
-   * Extrae arquitecturas utilizadas
-   */
-  private async extractArchitectures(sourceRepoPath: string): Promise<string[]> {
-    const architectures: string[] = [];
-    
-    // Detectar arquitecturas por estructura de directorios
-    const subdirs = await this.getSubdirectories(sourceRepoPath);
-    
-    if (subdirs.includes('classes')) {
-      architectures.push('CLASS_BASED_ARCHITECTURE');
-    }
-    if (subdirs.includes('forms')) {
-      architectures.push('FORM_BASED_UI_ARCHITECTURE');
-    }
-    if (subdirs.includes('controls')) {
-      architectures.push('COMPONENT_BASED_ARCHITECTURE');
-    }
-    if (subdirs.includes('patterns')) {
-      architectures.push('PATTERN_BASED_ARCHITECTURE');
-    }
-    
-    return architectures;
-  }
+		try {
+			if (fs.existsSync(contextPath)) {
+				return await fs.readFile(contextPath, 'utf-8');
+			}
+		} catch (error) {
+			console.warn(`Could not load context for ${businessLine}: ${error}`);
+		}
 
-  /**
-   * Inventario de archivos fuente
-   */
-  private async inventorySourceFiles(sourceRepoPath: string): Promise<any> {
-    const inventory = {
-      totalFiles: 0,
-      fileTypes: {} as Record<string, number>,
-      directories: [] as string[],
-      lastModified: new Date()
-    };
-    
-    try {
-      const allFiles = await glob('**/*', { cwd: sourceRepoPath });
-      inventory.totalFiles = allFiles.length;
-      
-      // Contar por tipo de archivo
-      for (const file of allFiles) {
-        const ext = path.extname(file).toLowerCase();
-        inventory.fileTypes[ext] = (inventory.fileTypes[ext] || 0) + 1;
-      }
-      
-      inventory.directories = await this.getSubdirectories(sourceRepoPath);
-    } catch (error) {
-      // Error de inventario
-      console.warn(`Error creating inventory: ${error}`);
-    }
-    
-    return inventory;
-  }
+		return this.getDefaultContext(businessLine);
+	}
 
-  /**
-   * Obtiene subdirectorios
-   */
-  private async getSubdirectories(dirPath: string): Promise<string[]> {
-    try {
-      const items = await fs.readdir(dirPath, { withFileTypes: true });
-      return items
-        .filter(item => item.isDirectory())
-        .map(item => item.name);
-    } catch (error) {
-      return [];
-    }
-  }
+	async analyzeSourceRepository(businessLine: BusinessLine): Promise<{
+		patterns: string[];
+		styles: {
+			namingConventions: string[];
+			commentStyles: string[];
+			indentationStyle: string;
+			functionStructure: string;
+		};
+		architectures: string[];
+		sourceFiles: {
+			totalFiles: number;
+			fileTypes: Record<string, number>;
+			directories: string[];
+			lastModified: Date;
+		};
+	}> {
+		const sourceRepoPath = path.join(this.knowledgeBasePath, businessLine, 'source-repository');
 
-  /**
-   * Contexto por defecto si no existe archivo específico
-   */
-  private getDefaultContext(businessLine: BusinessLine): string {
-    if (businessLine === 'organic') {
-      return `# Contexto ORGANIC por defecto
-Enfoque en sostenibilidad, eficiencia de recursos y desarrollo responsable.
-Usar pool de objetos, métricas de sostenibilidad y cleanup gradual.`;
-    } else {
-      return `# Contexto LINCE por defecto
-Enfoque en máximo rendimiento, velocidad extrema y eficiencia computacional.
-Usar cache agresivo, métricas de performance y optimización de velocidad.`;
-    }
-  }
+		if (!fs.existsSync(sourceRepoPath)) {
+			return {
+				patterns: [],
+				styles: {
+					namingConventions: [],
+					commentStyles: [],
+					indentationStyle: 'unknown',
+					functionStructure: 'unknown',
+				},
+				architectures: [],
+				sourceFiles: {
+					totalFiles: 0,
+					fileTypes: {},
+					directories: [],
+					lastModified: new Date(0),
+				},
+			};
+		}
 
-  /**
-   * Agrega una regla personalizada de detección
-   */
-  addDetectionRule(rule: DetectionRule): void {
-    this.detectionRules.push(rule);
-  }
+		return {
+			patterns: await this.extractCodePatterns(sourceRepoPath),
+			styles: {
+				namingConventions: [],
+				commentStyles: [],
+				indentationStyle: 'tabs',
+				functionStructure: 'foxpro-class-methods',
+			},
+			architectures: await this.extractArchitectures(sourceRepoPath),
+			sourceFiles: await this.inventorySourceFiles(sourceRepoPath),
+		};
+	}
 
-  /**
-   * Obtiene todas las reglas de detección configuradas
-   */
-  getDetectionRules(): DetectionRule[] {
-    return [...this.detectionRules];
-  }
+	addDetectionRule(rule: DetectionRule): void {
+		this.detectionRules.push(rule);
+	}
+
+	getDetectionRules(): DetectionRule[] {
+		return [...this.detectionRules];
+	}
+
+	private async resolveProjectPath(projectPath: string): Promise<string> {
+		if (!(await fs.pathExists(projectPath))) {
+			throw new Error(`Project path does not exist: ${projectPath}`);
+		}
+
+		const stats = await fs.stat(projectPath);
+		return stats.isDirectory() ? projectPath : path.dirname(projectPath);
+	}
+
+	private async evaluateRule(rule: DetectionRule, projectPath: string): Promise<number> {
+		let score = 0;
+
+		if (rule.patterns.files && (await this.hasFiles(projectPath, rule.patterns.files))) {
+			score += rule.weight * 0.45;
+		}
+
+		if (rule.patterns.directories && (await this.hasDirectories(projectPath, rule.patterns.directories))) {
+			score += rule.weight * 0.35;
+		}
+
+		if (rule.patterns.content) {
+			const contentScore = await this.checkFileContent(projectPath, rule.patterns.content);
+			score += contentScore * rule.weight * 0.2;
+		}
+
+		return score;
+	}
+
+	private async hasFiles(projectPath: string, patterns: string[]): Promise<boolean> {
+		for (const filePattern of patterns) {
+			const matches = await glob(filePattern, {
+				cwd: projectPath,
+				nodir: true,
+				windowsPathsNoEscape: true,
+			});
+			if (matches.length > 0) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private async hasDirectories(projectPath: string, directoryNames: string[]): Promise<boolean> {
+		for (const directoryName of directoryNames) {
+			const matches = await glob(`**/${directoryName}`, {
+				cwd: projectPath,
+				nodir: false,
+				windowsPathsNoEscape: true,
+			});
+			if (matches.length > 0) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private async checkFileContent(projectPath: string, searchTerms: string[]): Promise<number> {
+		const candidateFiles = await glob('**/*.{md,txt,json,ts,js,prg,vfpsln,vfpproj,xml}', {
+			cwd: projectPath,
+			absolute: true,
+			nodir: true,
+			windowsPathsNoEscape: true,
+		});
+		const sample = candidateFiles.slice(0, 20);
+		let score = 0;
+
+		for (const filePath of sample) {
+			try {
+				const content = (await fs.readFile(filePath, 'utf-8')).toLowerCase();
+				for (const searchTerm of searchTerms) {
+					if (content.includes(searchTerm.toLowerCase())) {
+						score += 0.08;
+					}
+				}
+			} catch {
+				// Ignorar archivos no legibles.
+			}
+		}
+
+		return Math.min(score, 1);
+	}
+
+	private async findSolutionFiles(projectPath: string): Promise<string[]> {
+		const rootMatches = await glob('*.vfpsln', {
+			cwd: projectPath,
+			absolute: true,
+			nodir: true,
+			windowsPathsNoEscape: true,
+		});
+
+		if (rootMatches.length > 0) {
+			return rootMatches;
+		}
+
+		return glob('**/*.vfpsln', {
+			cwd: projectPath,
+			absolute: true,
+			nodir: true,
+			windowsPathsNoEscape: true,
+		});
+	}
+
+	private choosePrimarySolution(solutionFiles: string[], projectPath: string): string {
+		const preferred = solutionFiles.find((solutionFile) => path.dirname(solutionFile) === projectPath);
+		return preferred || solutionFiles[0];
+	}
+
+	private extractProjects(content: string): Array<{ guid?: string; relativePath: string; isAvailable: boolean }> {
+		const projectMatches = Array.from(
+			content.matchAll(
+				/<Project(?:\s+Guid="([^"]+)")?[^>]*>\s*<RelativePath>([^<]+)<\/RelativePath>\s*<IsAvailable>([^<]+)<\/IsAvailable>/gms
+			)
+		);
+
+		return projectMatches.map((match) => ({
+			guid: match[1] || undefined,
+			relativePath: match[2].trim(),
+			isAvailable: match[3].trim().toLowerCase() === 'true',
+		}));
+	}
+
+	private async parseProjectFile(filePath: string): Promise<{
+		outputType?: string;
+		startupObject?: string;
+		assemblyName?: string;
+		projectReferences: string[];
+		appReferences: string[];
+	}> {
+		if (!(await fs.pathExists(filePath))) {
+			return {
+				projectReferences: [],
+				appReferences: [],
+			};
+		}
+
+		const content = await fs.readFile(filePath, 'utf-8');
+		return {
+			outputType: this.extractSingleTag(content, 'OutputType') || undefined,
+			startupObject: this.extractSingleTag(content, 'StartupObject') || undefined,
+			assemblyName: this.extractSingleTag(content, 'AssemblyName') || undefined,
+			projectReferences: Array.from(content.matchAll(/<ProjectReference\s+Include="([^"]+)"\s*\/?/g)).map((match) => match[1]),
+			appReferences: Array.from(content.matchAll(/<AppReference\s+Include="([^"]+)"\s*\/?/g)).map((match) => match[1]),
+		};
+	}
+
+	private extractSingleTag(content: string, tagName: string): string {
+		const match = content.match(new RegExp(`<${tagName}>([^<]+)</${tagName}>`, 'i'));
+		return match?.[1]?.trim() || '';
+	}
+
+	private classifyProjectKind(relativePath: string): DragonSolutionProject['kind'] {
+		const normalizedPath = relativePath.replace(/\\/g, '/').toLowerCase();
+		if (normalizedPath.includes('organic.generated')) {
+			return 'generated';
+		}
+		if (normalizedPath.includes('organic.hooks')) {
+			return 'hooks';
+		}
+		if (normalizedPath.includes('organic.businesslogic')) {
+			return 'business-logic';
+		}
+		if (normalizedPath.includes('organic.tests')) {
+			return 'tests';
+		}
+		if (normalizedPath.includes('organic.mocks')) {
+			return 'mocks';
+		}
+		return 'other';
+	}
+
+	private classifySiblingRole(solutionName: string): string {
+		switch (solutionName) {
+			case 'Organic.Core':
+				return 'Servicios base y soporte común';
+			case 'Organic.Drawing':
+				return 'Interfaz y controladores';
+			case 'Organic.Generator':
+				return 'Generación de código';
+			case 'Organic.Feline':
+				return 'Reglas de negocio base';
+			case 'Organic.Dragonfish':
+				return 'Producto final Dragonfish';
+			case 'Organic.ZL':
+				return 'Producto final ZL';
+			default:
+				return 'Solución relacionada';
+		}
+	}
+
+	private pickWinner(scores: Record<BusinessLine, number>): BusinessLine {
+		const sorted = Object.entries(scores)
+			.sort((a, b) => b[1] - a[1])
+			.map(([businessLine]) => businessLine as BusinessLine);
+
+		return sorted[0] || 'dragon2028';
+	}
+
+	private calculateConfidence(scores: Record<BusinessLine, number>, winner: BusinessLine): number {
+		const winnerScore = scores[winner];
+		const total = Object.values(scores).reduce((sum, score) => sum + score, 0);
+		if (winnerScore <= 0 || total <= 0) {
+			return 0.2;
+		}
+
+		return Math.min(Math.max(winnerScore / total, 0.2), 0.99);
+	}
+
+	private detectProjectType(businessLine: BusinessLine, solutionFiles: string[]): string | undefined {
+		if (businessLine === 'dragon2028' && solutionFiles.length > 0) {
+			return 'dragon2028-solution';
+		}
+
+		if (businessLine === 'organic') {
+			return 'organic-monolith';
+		}
+
+		if (businessLine === 'lince') {
+			return 'lince-project';
+		}
+
+		return undefined;
+	}
+
+	private async extractCodePatterns(sourceRepoPath: string): Promise<string[]> {
+		const patterns: string[] = [];
+		const foxProFiles = await glob('**/*.{prg,vcx,scx}', {
+			cwd: sourceRepoPath,
+			windowsPathsNoEscape: true,
+		});
+
+		for (const file of foxProFiles) {
+			const filePath = path.join(sourceRepoPath, file);
+			try {
+				const content = await fs.readFile(filePath, 'utf-8');
+				const lowerContent = content.toLowerCase();
+
+				if (lowerContent.includes('define class')) {
+					patterns.push('CLASS_DEFINITION');
+				}
+				if (lowerContent.includes('dodefault()')) {
+					patterns.push('DODEFAULT_USAGE');
+				}
+				if (lowerContent.includes('note ')) {
+					patterns.push('NOTE_MULTILINE_COMMENT');
+				}
+				if (lowerContent.includes('this.') || lowerContent.includes('with this')) {
+					patterns.push('ENTITY_PROPERTY_USAGE');
+				}
+				if (lowerContent.includes('din_')) {
+					patterns.push('GENERATED_CODE_BOUNDARY');
+				}
+			} catch {
+				// Ignorar archivos con problemas de lectura.
+			}
+		}
+
+		return [...new Set(patterns)];
+	}
+
+	private async extractArchitectures(sourceRepoPath: string): Promise<string[]> {
+		const subdirectories = await this.getSubdirectories(sourceRepoPath);
+		const architectures: string[] = [];
+
+		if (subdirectories.includes('classes')) {
+			architectures.push('class-based');
+		}
+		if (subdirectories.includes('templates')) {
+			architectures.push('template-driven');
+		}
+		if (subdirectories.includes('architecture')) {
+			architectures.push('documented-architecture');
+		}
+
+		return architectures;
+	}
+
+	private async inventorySourceFiles(sourceRepoPath: string): Promise<{
+		totalFiles: number;
+		fileTypes: Record<string, number>;
+		directories: string[];
+		lastModified: Date;
+	}> {
+		const inventory = {
+			totalFiles: 0,
+			fileTypes: {} as Record<string, number>,
+			directories: [] as string[],
+			lastModified: new Date(0),
+		};
+
+		const allFiles = await glob('**/*', {
+			cwd: sourceRepoPath,
+			nodir: true,
+			windowsPathsNoEscape: true,
+		});
+		inventory.totalFiles = allFiles.length;
+
+		for (const file of allFiles) {
+			const ext = path.extname(file).toLowerCase() || '<none>';
+			inventory.fileTypes[ext] = (inventory.fileTypes[ext] || 0) + 1;
+		}
+
+		inventory.directories = await this.getSubdirectories(sourceRepoPath);
+		return inventory;
+	}
+
+	private async getSubdirectories(dirPath: string): Promise<string[]> {
+		const items = await fs.readdir(dirPath, { withFileTypes: true });
+		return items.filter((item) => item.isDirectory()).map((item) => item.name);
+	}
+
+	private getDefaultContext(businessLine: BusinessLine): string {
+		switch (businessLine) {
+			case 'dragon2028':
+				return '# Contexto Dragon2028 por defecto\nPriorizar soluciones dovfp, análisis de .vfpsln/.vfpproj, reglas FoxPro y separación modular Core/Drawing/Generator/Feline/Producto.';
+			case 'organic':
+					return '# Contexto Organic por defecto\nPriorizar el monolito FoxPro con Nucleo, Dibujante, Generadores, Felino y productos finales, sin modificar archivos .prg con prefijo din_ dentro de generados u Organic.Generated.';
+			default:
+				return '# Contexto Lince por defecto\nUsar el conocimiento específico de Lince cuando el workspace lo requiera.';
+		}
+	}
 }

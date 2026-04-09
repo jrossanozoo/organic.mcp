@@ -1,563 +1,459 @@
-import { ResourceInfo, BusinessLine } from '../types';
+import * as fs from 'fs-extra';
+import * as path from 'path';
+import { BusinessLine, ResourceInfo } from '../types';
+import {
+	PROTECTED_FOXPRO_EDITABLE_ALTERNATIVES,
+	PROTECTED_FOXPRO_FILE_PATTERNS,
+	PROTECTED_FOXPRO_RULE_SUMMARY,
+} from '../utils/foxpro-file-protection';
 import { KnowledgeSearch } from '../utils/knowledge-search';
 
+type ParsedResourceUri = {
+	type:
+		| 'category'
+		| 'statistics'
+		| 'index'
+		| 'item'
+		| 'template-file'
+		| 'context-file'
+		| 'comparison'
+		| 'detection-rules'
+		| 'business-lines'
+		| 'edit-protection-rules';
+	businessLine?: BusinessLine;
+	category?: string;
+	itemId?: string;
+	fileName?: string;
+};
+
 /**
- * Manejador de recursos MCP para exponer el repositorio de conocimiento
+ * Manejador de recursos MCP para exponer el repositorio de conocimiento.
  */
 export class ResourcesHandler {
-  private knowledgeSearch: KnowledgeSearch;
+	private knowledgeSearch: KnowledgeSearch;
+	private knowledgeBasePath: string;
 
-  constructor(knowledgeSearch: KnowledgeSearch, _knowledgeBasePath: string) {
-    this.knowledgeSearch = knowledgeSearch;
-    // knowledgeBasePath stored for future file system access
-  }
+	constructor(knowledgeSearch: KnowledgeSearch, knowledgeBasePath: string) {
+		this.knowledgeSearch = knowledgeSearch;
+		this.knowledgeBasePath = knowledgeBasePath;
+	}
 
-  /**
-   * Lista todos los recursos disponibles
-   */
-  async listResources(): Promise<ResourceInfo[]> {
-    const resources: ResourceInfo[] = [];
+	async listResources(): Promise<ResourceInfo[]> {
+		const resources: ResourceInfo[] = [];
+		const businessLines = await this.knowledgeSearch.listBusinessLines();
 
-    // Recursos para cada línea de negocio
-    const businessLines: BusinessLine[] = ['organic', 'lince'];
-    
-    for (const businessLine of businessLines) {
-      // Agregar recursos de categorías
-      const categories = ['architecture', 'patterns', 'standards', 'best-practices'];
-      
-      for (const category of categories) {
-        resources.push({
-          uri: `knowledge://${businessLine}/${category}`,
-          name: `${businessLine.toUpperCase()} - ${category.replace('-', ' ')}`,
-          description: `Repositorio de ${category.replace('-', ' ')} para la línea de negocio ${businessLine}`,
-          mimeType: 'application/json'
-        });
-      }
+		for (const businessLine of businessLines) {
+			const categories = await this.knowledgeSearch.listCategories(businessLine);
+			for (const category of categories) {
+				resources.push({
+					uri: `knowledge://${businessLine}/${category}`,
+					name: `${businessLine.toUpperCase()} - ${category}`,
+					description: `Índice de conocimiento para ${businessLine} en la categoría ${category}`,
+					mimeType: 'application/json',
+				});
+			}
 
-      // Agregar recurso de estadísticas
-      resources.push({
-        uri: `knowledge://${businessLine}/statistics`,
-        name: `${businessLine.toUpperCase()} - Statistics`,
-        description: `Estadísticas del repositorio de conocimiento ${businessLine}`,
-        mimeType: 'application/json'
-      });
+			resources.push({
+				uri: `knowledge://${businessLine}/statistics`,
+				name: `${businessLine.toUpperCase()} - Statistics`,
+				description: `Estadísticas del conocimiento disponible para ${businessLine}`,
+				mimeType: 'application/json',
+			});
 
-      // Agregar recurso de índice completo
-      resources.push({
-        uri: `knowledge://${businessLine}/index`,
-        name: `${businessLine.toUpperCase()} - Full Index`,
-        description: `Índice completo del repositorio de conocimiento ${businessLine}`,
-        mimeType: 'application/json'
-      });
+			resources.push({
+				uri: `knowledge://${businessLine}/index`,
+				name: `${businessLine.toUpperCase()} - Full Index`,
+				description: `Índice completo de categorías e ítems para ${businessLine}`,
+				mimeType: 'application/json',
+			});
 
-      // Agregar recursos de plantillas
-      resources.push({
-        uri: `templates://${businessLine}/test-templates`,
-        name: `${businessLine.toUpperCase()} - Test Templates`,
-        description: `Plantillas de test optimizadas para la línea de negocio ${businessLine}`,
-        mimeType: 'text/markdown'
-      });
+			resources.push(...await this.listMarkdownResources(businessLine, 'templates', 'templates'));
+			resources.push(...await this.listMarkdownResources(businessLine, 'context', 'context'));
+		}
 
-      resources.push({
-        uri: `templates://${businessLine}/lambda-templates`,
-        name: `${businessLine.toUpperCase()} - Lambda Templates`,
-        description: `Plantillas de funciones Lambda optimizadas para la línea de negocio ${businessLine}`,
-        mimeType: 'text/markdown'
-      });
-    }
+		resources.push({
+			uri: 'knowledge://global/business-lines',
+			name: 'Business Lines Overview',
+			description: 'Resumen de líneas de negocio, foco y posicionamiento actual',
+			mimeType: 'application/json',
+		});
 
-    // Recursos globales
-    resources.push({
-      uri: 'knowledge://global/comparison',
-      name: 'Business Lines Comparison',
-      description: 'Comparación entre las líneas de negocio Organic y Lince',
-      mimeType: 'application/json'
-    });
+		resources.push({
+			uri: 'knowledge://global/comparison',
+			name: 'Business Lines Comparison',
+			description: 'Comparación conceptual entre Dragon2028, Organic y Lince',
+			mimeType: 'application/json',
+		});
 
-    resources.push({
-      uri: 'knowledge://global/detection-rules',
-      name: 'Detection Rules',
-      description: 'Reglas de detección automática de líneas de negocio',
-      mimeType: 'application/json'
-    });
+		resources.push({
+			uri: 'knowledge://global/detection-rules',
+			name: 'Detection Rules',
+			description: 'Reglas de detección de contexto para el MCP',
+			mimeType: 'application/json',
+		});
 
-    return resources;
-  }
+		resources.push({
+			uri: 'knowledge://global/edit-protection-rules',
+			name: 'Edit Protection Rules',
+			description: 'Reglas de protección para archivos FoxPro generados no editables',
+			mimeType: 'application/json',
+		});
 
-  /**
-   * Obtiene el contenido de un recurso específico
-   */
-  async getResource(uri: string): Promise<{ content: string; mimeType: string }> {
-    const parsedUri = this.parseResourceUri(uri);
-    
-    switch (parsedUri.type) {
-      case 'category':
-        return await this.getCategoryResource(parsedUri.businessLine!, parsedUri.category!);
-      
-      case 'statistics':
-        return await this.getStatisticsResource(parsedUri.businessLine!);
-      
-      case 'index':
-        return await this.getIndexResource(parsedUri.businessLine!);
-      
-      case 'comparison':
-        return await this.getComparisonResource();
-      
-      case 'detection-rules':
-        return await this.getDetectionRulesResource();
-      
-      case 'item':
-        return await this.getKnowledgeItemResource(parsedUri.businessLine!, parsedUri.itemId!);
-      
-      case 'test-templates':
-        return await this.getTestTemplatesResource(parsedUri.businessLine!);
-      
-      case 'lambda-templates':
-        return await this.getLambdaTemplatesResource(parsedUri.businessLine!);
-      
-      default:
-        throw new Error(`Unknown resource type: ${uri}`);
-    }
-  }
+		return resources;
+	}
 
-  /**
-   * Parsea la URI del recurso
-   */
-  private parseResourceUri(uri: string): {
-    type: 'category' | 'statistics' | 'index' | 'comparison' | 'detection-rules' | 'item' | 'test-templates' | 'lambda-templates';
-    businessLine?: BusinessLine;
-    category?: string;
-    itemId?: string;
-  } {
-    // Handle templates URIs
-    const templatesMatch = uri.match(/^templates:\/\/([^\/]+)\/([^\/]+)$/);
-    if (templatesMatch) {
-      const [, businessLine, templateType] = templatesMatch;
-      if (templateType === 'test-templates') {
-        return { type: 'test-templates', businessLine: businessLine as BusinessLine };
-      } else if (templateType === 'lambda-templates') {
-        return { type: 'lambda-templates', businessLine: businessLine as BusinessLine };
-      }
-    }
-    
-    // Handle knowledge URIs
-    const match = uri.match(/^knowledge:\/\/([^\/]+)\/([^\/]+)(?:\/([^\/]+))?$/);
-    
-    if (!match) {
-      throw new Error(`Invalid resource URI: ${uri}`);
-    }
+	async getResource(uri: string): Promise<{ content: string; mimeType: string }> {
+		const parsedUri = this.parseResourceUri(uri);
 
-    const [, namespace, resource, subResource] = match;
+		switch (parsedUri.type) {
+			case 'category':
+				return this.getCategoryResource(parsedUri.businessLine!, parsedUri.category!);
+			case 'statistics':
+				return this.getStatisticsResource(parsedUri.businessLine!);
+			case 'index':
+				return this.getIndexResource(parsedUri.businessLine!);
+			case 'item':
+				return this.getKnowledgeItemResource(parsedUri.businessLine!, parsedUri.itemId!);
+			case 'template-file':
+				return this.getMarkdownResource(parsedUri.businessLine!, 'templates', parsedUri.fileName!);
+			case 'context-file':
+				return this.getMarkdownResource(parsedUri.businessLine!, 'context', parsedUri.fileName!);
+			case 'comparison':
+				return this.getComparisonResource();
+			case 'detection-rules':
+				return this.getDetectionRulesResource();
+			case 'business-lines':
+				return this.getBusinessLinesResource();
+			case 'edit-protection-rules':
+				return this.getEditProtectionRulesResource();
+			default:
+				throw new Error(`Unknown resource type: ${uri}`);
+		}
+	}
 
-    if (namespace === 'global') {
-      if (resource === 'comparison') {
-        return { type: 'comparison' };
-      } else if (resource === 'detection-rules') {
-        return { type: 'detection-rules' };
-      }
-    }
+	async searchResources(query: string): Promise<ResourceInfo[]> {
+		const allResources = await this.listResources();
+		const lowerQuery = query.toLowerCase();
 
-    const businessLine = namespace as BusinessLine;
-    
-    if (resource === 'statistics') {
-      return { type: 'statistics', businessLine };
-    } else if (resource === 'index') {
-      return { type: 'index', businessLine };
-    } else if (subResource) {
-      return { type: 'item', businessLine, itemId: subResource };
-    } else {
-      return { type: 'category', businessLine, category: resource };
-    }
+		return allResources.filter((resource) =>
+			resource.name.toLowerCase().includes(lowerQuery) ||
+			resource.description?.toLowerCase().includes(lowerQuery) ||
+			resource.uri.toLowerCase().includes(lowerQuery)
+		);
+	}
 
-    throw new Error(`Could not parse resource URI: ${uri}`);
-  }
+	async getResourcesByBusinessLine(businessLine: BusinessLine): Promise<ResourceInfo[]> {
+		const allResources = await this.listResources();
+		return allResources.filter((resource) =>
+			resource.uri.startsWith(`knowledge://${businessLine}/`) ||
+			resource.uri.startsWith(`templates://${businessLine}/`) ||
+			resource.uri.startsWith(`context://${businessLine}/`)
+		);
+	}
 
-  /**
-   * Obtiene el contenido de una categoría específica
-   */
-  private async getCategoryResource(businessLine: BusinessLine, category: string): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    const items = await this.knowledgeSearch.getKnowledgeByCategory(businessLine, category);
-    
-    const categoryData = {
-      businessLine,
-      category,
-      totalItems: items.length,
-      items: items.map(item => ({
-        id: item.id,
-        title: item.title,
-        description: item.description,
-        tags: item.tags,
-        lastUpdated: item.lastUpdated,
-        version: item.version,
-        uri: `knowledge://${businessLine}/${category}/${item.id}`,
-        examples: item.examples?.length || 0,
-        relatedItems: item.relatedItems?.length || 0
-      })),
-      lastUpdated: new Date().toISOString()
-    };
+	async resourceExists(uri: string): Promise<boolean> {
+		try {
+			await this.getResource(uri);
+			return true;
+		} catch {
+			return false;
+		}
+	}
 
-    return {
-      content: JSON.stringify(categoryData, null, 2),
-      mimeType: 'application/json'
-    };
-  }
+	private parseResourceUri(uri: string): ParsedResourceUri {
+		const templateMatch = uri.match(/^templates:\/\/([^\/]+)\/([^\/]+)$/);
+		if (templateMatch) {
+			return {
+				type: 'template-file',
+				businessLine: templateMatch[1] as BusinessLine,
+				fileName: templateMatch[2],
+			};
+		}
 
-  /**
-   * Obtiene las estadísticas del repositorio
-   */
-  private async getStatisticsResource(businessLine: BusinessLine): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    const stats = await this.knowledgeSearch.getStatistics(businessLine);
-    
-    const statsData = {
-      businessLine,
-      ...stats,
-      generatedAt: new Date().toISOString()
-    };
+		const contextMatch = uri.match(/^context:\/\/([^\/]+)\/([^\/]+)$/);
+		if (contextMatch) {
+			return {
+				type: 'context-file',
+				businessLine: contextMatch[1] as BusinessLine,
+				fileName: contextMatch[2],
+			};
+		}
 
-    return {
-      content: JSON.stringify(statsData, null, 2),
-      mimeType: 'application/json'
-    };
-  }
+		const knowledgeMatch = uri.match(/^knowledge:\/\/([^\/]+)\/([^\/]+)(?:\/([^\/]+))?$/);
+		if (!knowledgeMatch) {
+			throw new Error(`Invalid resource URI: ${uri}`);
+		}
 
-  /**
-   * Obtiene el índice completo del repositorio
-   */
-  private async getIndexResource(businessLine: BusinessLine): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    const categories = ['architecture', 'patterns', 'standards', 'best-practices'];
-    const index: any = {
-      businessLine,
-      categories: {},
-      totalItems: 0,
-      generatedAt: new Date().toISOString()
-    };
+		const [, namespace, resource, subResource] = knowledgeMatch;
+		if (namespace === 'global') {
+			if (resource === 'comparison') {
+				return { type: 'comparison' };
+			}
+			if (resource === 'detection-rules') {
+				return { type: 'detection-rules' };
+			}
+			if (resource === 'business-lines') {
+				return { type: 'business-lines' };
+			}
+			if (resource === 'edit-protection-rules') {
+				return { type: 'edit-protection-rules' };
+			}
+		}
 
-    for (const category of categories) {
-      const items = await this.knowledgeSearch.getKnowledgeByCategory(businessLine, category);
-      index.categories[category] = {
-        count: items.length,
-        items: items.map(item => ({
-          id: item.id,
-          title: item.title,
-          description: item.description,
-          tags: item.tags,
-          uri: `knowledge://${businessLine}/${category}/${item.id}`
-        }))
-      };
-      index.totalItems += items.length;
-    }
+		const businessLine = namespace as BusinessLine;
+		if (resource === 'statistics') {
+			return { type: 'statistics', businessLine };
+		}
+		if (resource === 'index') {
+			return { type: 'index', businessLine };
+		}
+		if (subResource) {
+			return { type: 'item', businessLine, category: resource, itemId: subResource };
+		}
 
-    return {
-      content: JSON.stringify(index, null, 2),
-      mimeType: 'application/json'
-    };
-  }
+		return { type: 'category', businessLine, category: resource };
+	}
 
-  /**
-   * Obtiene la comparación entre líneas de negocio
-   */
-  private async getComparisonResource(): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    const organicStats = await this.knowledgeSearch.getStatistics('organic');
-    const linceStats = await this.knowledgeSearch.getStatistics('lince');
+	private async getCategoryResource(
+		businessLine: BusinessLine,
+		category: string
+	): Promise<{ content: string; mimeType: string }> {
+		const items = await this.knowledgeSearch.getKnowledgeByCategory(businessLine, category);
+		const categoryData = {
+			businessLine,
+			category,
+			totalItems: items.length,
+			items: items.map((item) => ({
+				id: item.id,
+				title: item.title,
+				description: item.description,
+				tags: item.tags,
+				uri: `knowledge://${businessLine}/${category}/${item.id}`,
+				lastUpdated: item.lastUpdated,
+				version: item.version,
+			})),
+			generatedAt: new Date().toISOString(),
+		};
 
-    const comparison = {
-      organic: {
-        ...organicStats,
-        characteristics: [
-          'Enfoque en sostenibilidad',
-          'Desarrollo eficiente de recursos',
-          'Arquitectura modular y escalable',
-          'Prioridad en calidad y mantenibilidad'
-        ]
-      },
-      lince: {
-        ...linceStats,
-        characteristics: [
-          'Enfoque en velocidad y agilidad',
-          'Performance-first development',
-          'Deployment continuo',
-          'Respuesta rápida al mercado'
-        ]
-      },
-      comparison: {
-        totalItemsOrganic: organicStats.totalItems,
-        totalItemsLince: linceStats.totalItems,
-        commonCategories: ['architecture', 'patterns', 'standards', 'best-practices'],
-        differences: [
-          'Organic prioriza sostenibilidad, Lince prioriza velocidad',
-          'Organic usa microservicios, Lince prefiere serverless',
-          'Organic enfatiza calidad, Lince enfatiza time-to-market'
-        ]
-      },
-      generatedAt: new Date().toISOString()
-    };
+		return {
+			content: JSON.stringify(categoryData, null, 2),
+			mimeType: 'application/json',
+		};
+	}
 
-    return {
-      content: JSON.stringify(comparison, null, 2),
-      mimeType: 'application/json'
-    };
-  }
+	private async getStatisticsResource(
+		businessLine: BusinessLine
+	): Promise<{ content: string; mimeType: string }> {
+		const stats = await this.knowledgeSearch.getStatistics(businessLine);
+		return {
+			content: JSON.stringify({ businessLine, ...stats, generatedAt: new Date().toISOString() }, null, 2),
+			mimeType: 'application/json',
+		};
+	}
 
-  /**
-   * Obtiene las reglas de detección
-   */
-  private async getDetectionRulesResource(): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    // Aquí podrías obtener las reglas reales del ContextDetector
-    const detectionRules = {
-      rules: [
-        {
-          name: 'Organic Package Detection',
-          businessLine: 'organic',
-          patterns: {
-            packageNames: ['@organic/', 'organic-'],
-            directories: ['organic', 'org', 'organic-*'],
-            files: ['organic.config.js', 'organic.json', '.organic']
-          },
-          weight: 100
-        },
-        {
-          name: 'Lince Package Detection',
-          businessLine: 'lince',
-          patterns: {
-            packageNames: ['@lince/', 'lince-'],
-            directories: ['lince', 'lynx', 'lince-*'],
-            files: ['lince.config.js', 'lince.json', '.lince']
-          },
-          weight: 100
-        }
-      ],
-      description: 'Reglas utilizadas para detectar automáticamente la línea de negocio de un proyecto',
-      usage: 'Estas reglas se aplican analizando la estructura de archivos, dependencias y contenido del proyecto',
-      generatedAt: new Date().toISOString()
-    };
+	private async getIndexResource(
+		businessLine: BusinessLine
+	): Promise<{ content: string; mimeType: string }> {
+		const categories = await this.knowledgeSearch.listCategories(businessLine);
+		const index: Record<string, unknown> = {
+			businessLine,
+			categories: {},
+			totalItems: 0,
+			generatedAt: new Date().toISOString(),
+		};
 
-    return {
-      content: JSON.stringify(detectionRules, null, 2),
-      mimeType: 'application/json'
-    };
-  }
+		for (const category of categories) {
+			const items = await this.knowledgeSearch.getKnowledgeByCategory(businessLine, category);
+			(index.categories as Record<string, unknown>)[category] = {
+				count: items.length,
+				items: items.map((item) => ({
+					id: item.id,
+					title: item.title,
+					description: item.description,
+					uri: `knowledge://${businessLine}/${category}/${item.id}`,
+				})),
+			};
+			index.totalItems = Number(index.totalItems) + items.length;
+		}
 
-  /**
-   * Obtiene un elemento específico de conocimiento
-   */
-  private async getKnowledgeItemResource(businessLine: BusinessLine, itemId: string): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    const item = await this.knowledgeSearch.getKnowledgeItem(businessLine, itemId);
-    
-    if (!item) {
-      throw new Error(`Knowledge item not found: ${itemId}`);
-    }
+		return {
+			content: JSON.stringify(index, null, 2),
+			mimeType: 'application/json',
+		};
+	}
 
-    // Obtener elementos relacionados
-    const relatedItems = await this.knowledgeSearch.getRelatedItems(businessLine, itemId);
+	private async getKnowledgeItemResource(
+		businessLine: BusinessLine,
+		itemId: string
+	): Promise<{ content: string; mimeType: string }> {
+		const item = await this.knowledgeSearch.getKnowledgeItem(businessLine, itemId);
+		if (!item) {
+			throw new Error(`Knowledge item not found: ${itemId}`);
+		}
 
-    const itemData = {
-      ...item,
-      relatedItemsDetails: relatedItems.map(related => ({
-        id: related.id,
-        title: related.title,
-        description: related.description,
-        category: related.category,
-        uri: `knowledge://${businessLine}/${related.category}/${related.id}`
-      })),
-      resourceUri: `knowledge://${businessLine}/${item.category}/${item.id}`,
-      accessedAt: new Date().toISOString()
-    };
+		const relatedItems = await this.knowledgeSearch.getRelatedItems(businessLine, itemId);
+		return {
+			content: JSON.stringify(
+				{
+					...item,
+					relatedItems: relatedItems.map((related) => ({
+						id: related.id,
+						title: related.title,
+						description: related.description,
+						category: related.category,
+						uri: `knowledge://${businessLine}/${related.category}/${related.id}`,
+					})),
+				},
+				null,
+				2
+			),
+			mimeType: 'application/json',
+		};
+	}
 
-    return {
-      content: JSON.stringify(itemData, null, 2),
-      mimeType: 'application/json'
-    };
-  }
+	private async getMarkdownResource(
+		businessLine: BusinessLine,
+		section: 'templates' | 'context',
+		fileName: string
+	): Promise<{ content: string; mimeType: string }> {
+		const filePath = path.join(this.knowledgeBasePath, businessLine, section, `${fileName}.md`);
+		if (!(await fs.pathExists(filePath))) {
+			throw new Error(`Resource file not found: ${filePath}`);
+		}
 
-  /**
-   * Busca recursos por query
-   */
-  async searchResources(query: string): Promise<ResourceInfo[]> {
-    const allResources = await this.listResources();
-    const lowerQuery = query.toLowerCase();
+		return {
+			content: await fs.readFile(filePath, 'utf-8'),
+			mimeType: 'text/markdown',
+		};
+	}
 
-    return allResources.filter(resource => 
-      resource.name.toLowerCase().includes(lowerQuery) ||
-      resource.description?.toLowerCase().includes(lowerQuery) ||
-      resource.uri.toLowerCase().includes(lowerQuery)
-    );
-  }
+	private async getBusinessLinesResource(): Promise<{ content: string; mimeType: string }> {
+		const businessLines = await this.knowledgeSearch.listBusinessLines();
+		const data = {
+			primaryLine: 'dragon2028',
+			businessLines: businessLines.map((businessLine) => ({
+				name: businessLine,
+				focus: this.describeBusinessLine(businessLine),
+			})),
+			generatedAt: new Date().toISOString(),
+		};
 
-  /**
-   * Obtiene recursos por línea de negocio
-   */
-  async getResourcesByBusinessLine(businessLine: BusinessLine): Promise<ResourceInfo[]> {
-    const allResources = await this.listResources();
-    return allResources.filter(resource => 
-      resource.uri.includes(`knowledge://${businessLine}/`)
-    );
-  }
+		return {
+			content: JSON.stringify(data, null, 2),
+			mimeType: 'application/json',
+		};
+	}
 
-  /**
-   * Valida si una URI de recurso existe
-   */
-  async resourceExists(uri: string): Promise<boolean> {
-    try {
-      await this.getResource(uri);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+	private async getComparisonResource(): Promise<{ content: string; mimeType: string }> {
+		const businessLines = await this.knowledgeSearch.listBusinessLines();
+		const statistics = await Promise.all(
+			businessLines.map(async (businessLine) => ({
+				businessLine,
+				stats: await this.knowledgeSearch.getStatistics(businessLine),
+			}))
+		);
 
-  /**
-   * Obtiene las plantillas de test para una línea de negocio
-   */
-  private async getTestTemplatesResource(businessLine: BusinessLine): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    try {
-      // Try to read from file system if available
-      // const templatePath = `${this.knowledgeBasePath}/${businessLine}/templates/test-templates.md`;
-      // For now, we'll use the default templates
-      // In a real implementation, you would read from the file system
-      const content = this.getDefaultTestTemplates(businessLine);
-      
-      return {
-        content,
-        mimeType: 'text/markdown'
-      };
-    } catch (error) {
-      // Fallback to default templates
-      const defaultContent = this.getDefaultTestTemplates(businessLine);
-      return {
-        content: defaultContent,
-        mimeType: 'text/markdown'
-      };
-    }
-  }
+		return {
+			content: JSON.stringify(
+				{
+					primaryLine: 'dragon2028',
+					lines: statistics.map(({ businessLine, stats }) => ({
+						businessLine,
+						focus: this.describeBusinessLine(businessLine),
+						totalItems: stats.totalItems,
+						categories: stats.categoryCounts,
+					})),
+					comparison: {
+						dragon2028: 'Línea modular principal basada en soluciones dovfp y dependencias entre módulos.',
+						organic: 'Línea monolítica heredada del framework Organic con subproyectos clásicos.',
+						lince: 'Línea adicional con conocimiento propio cuando el contexto lo requiera.',
+					},
+					generatedAt: new Date().toISOString(),
+				},
+				null,
+				2
+			),
+			mimeType: 'application/json',
+		};
+	}
 
-  /**
-   * Obtiene las plantillas de lambda para una línea de negocio
-   */
-  private async getLambdaTemplatesResource(businessLine: BusinessLine): Promise<{
-    content: string;
-    mimeType: string;
-  }> {
-    try {
-      // Try to read from file system if available
-      // const templatePath = `${this.knowledgeBasePath}/${businessLine}/templates/lambda-templates.md`;
-      // For now, we'll use the default templates
-      // In a real implementation, you would read from the file system
-      const content = this.getDefaultLambdaTemplates(businessLine);
-      
-      return {
-        content,
-        mimeType: 'text/markdown'
-      };
-    } catch (error) {
-      // Fallback to default templates
-      const defaultContent = this.getDefaultLambdaTemplates(businessLine);
-      return {
-        content: defaultContent,
-        mimeType: 'text/markdown'
-      };
-    }
-  }
+	private async getDetectionRulesResource(): Promise<{ content: string; mimeType: string }> {
+		const data = {
+			rules: [
+				{
+					name: 'Dragon2028 Solution Detection',
+					businessLine: 'dragon2028',
+					markers: ['*.vfpsln', '*.vfpproj', 'Organic.BusinessLogic', 'Organic.Generated', 'AppReference'],
+				},
+				{
+					name: 'Organic Monolith Detection',
+					businessLine: 'organic',
+					markers: ['Nucleo', 'Dibujante', 'Generadores', 'Felino', '*.dbf', 'din_', 'ent_'],
+				},
+				{
+					name: 'Lince Repository Detection',
+					businessLine: 'lince',
+					markers: ['Lince', 'lynx', 'performance', 'cache'],
+				},
+			],
+			generatedAt: new Date().toISOString(),
+		};
 
-  /**
-   * Genera plantillas de test por defecto
-   */
-  private getDefaultTestTemplates(businessLine: BusinessLine): string {
-    const principles = businessLine === 'organic' ? 
-      'sustainable, environmental impact-conscious, and resource-optimized' : 
-      'high-performance, agile, and speed-optimized';
+		return {
+			content: JSON.stringify(data, null, 2),
+			mimeType: 'application/json',
+		};
+	}
 
-    return `# ${businessLine.toUpperCase()} Test Templates
+	private async getEditProtectionRulesResource(): Promise<{ content: string; mimeType: string }> {
+		const data = {
+			rule: PROTECTED_FOXPRO_RULE_SUMMARY,
+			appliesTo: ['dragon2028', 'organic'],
+			protectedPatterns: PROTECTED_FOXPRO_FILE_PATTERNS,
+			recommendedEditableLocations: PROTECTED_FOXPRO_EDITABLE_ALTERNATIVES,
+			behavior: [
+				'No proponer parches ni ediciones sobre archivos protegidos.',
+				'Usar el generado solo como referencia de diagnostico cuando sea necesario.',
+				'Redirigir la implementacion a BusinessLogic, Hooks, clases ent_* o a la fuente de generacion.',
+			],
+			generatedAt: new Date().toISOString(),
+		};
 
-## Basic Unit Test Template
+		return {
+			content: JSON.stringify(data, null, 2),
+			mimeType: 'application/json',
+		};
+	}
 
-\`\`\`javascript
-// ${businessLine.toUpperCase()} - {{TEST_NAME}} Unit Tests
-// ${principles} testing approach
+	private async listMarkdownResources(
+		businessLine: BusinessLine,
+		section: 'templates' | 'context',
+		scheme: 'templates' | 'context'
+	): Promise<ResourceInfo[]> {
+		const sectionPath = path.join(this.knowledgeBasePath, businessLine, section);
+		if (!(await fs.pathExists(sectionPath))) {
+			return [];
+		}
 
-describe('{{TEST_NAME}}', () => {
-  test('should handle basic functionality', () => {
-    // Arrange
-    const input = {};
-    const expected = true;
-    
-    // Act
-    const result = {{FUNCTION_NAME}}(input);
-    
-    // Assert
-    expect(result).toBe(expected);
-  });
-});
-\`\`\`
+		const entries = await fs.readdir(sectionPath, { withFileTypes: true });
+		return entries
+			.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'))
+			.map((entry) => ({
+				uri: `${scheme}://${businessLine}/${entry.name.replace(/\.md$/i, '')}`,
+				name: `${businessLine.toUpperCase()} - ${section} - ${entry.name.replace(/\.md$/i, '')}`,
+				description: `Documento ${section} para ${businessLine}: ${entry.name}`,
+				mimeType: 'text/markdown',
+			}));
+	}
 
-This template follows ${businessLine.toUpperCase()} principles for ${principles} development.
-`;
-  }
-
-  /**
-   * Genera plantillas de lambda por defecto
-   */
-  private getDefaultLambdaTemplates(businessLine: BusinessLine): string {
-    const principles = businessLine === 'organic' ? 
-      'sustainable and resource-efficient' : 
-      'high-performance and low-latency';
-
-    return `# ${businessLine.toUpperCase()} Lambda Templates
-
-## Basic Lambda Function Template
-
-\`\`\`javascript
-// ${businessLine.toUpperCase()} Lambda: {{FUNCTION_NAME}}
-// ${principles} serverless function
-
-exports.handler = async (event) => {
-    try {
-        // Extract parameters
-        {{PARAMETERS}}
-        
-        // Apply formula
-        const result = {{FORMULA}};
-        
-        return {
-            statusCode: 200,
-            body: JSON.stringify({
-                success: true,
-                data: result
-            })
-        };
-    } catch (error) {
-        return {
-            statusCode: 500,
-            body: JSON.stringify({
-                success: false,
-                error: error.message
-            })
-        };
-    }
-};
-\`\`\`
-
-This template follows ${businessLine.toUpperCase()} principles for ${principles} serverless computing.
-`;
-  }
+	private describeBusinessLine(businessLine: BusinessLine): string {
+		switch (businessLine) {
+			case 'dragon2028':
+				return 'Línea principal modular basada en dovfp, soluciones hermanas y XML como evolución de definiciones.';
+			case 'organic':
+				return 'Línea monolítica del framework Organic con Nucleo, Dibujante, Generadores y Felino.';
+			default:
+				return 'Línea adicional con conocimiento específico de soporte.';
+		}
+	}
 }

@@ -14,7 +14,7 @@ import {
 import { ResourcesHandler } from './handlers/resources';
 import { PromptsHandler } from './handlers/prompts';
 import { ToolsHandler } from './handlers/tools';
-import { BusinessLine, DetectionRule, MCPConfig } from './types';
+import { BUSINESS_LINES, BusinessLine, DetectionRule, MCPConfig, PromptType } from './types';
 import { ContextDetector } from './utils/context-detector';
 import { KnowledgeSearch } from './utils/knowledge-search';
 
@@ -24,7 +24,7 @@ type HttpSession = {
 };
 
 /**
- * Servidor MCP para el repositorio de conocimiento corporativo Organic/Lince.
+ * Servidor MCP para el repositorio de conocimiento corporativo Dragon2028/Organic/Lince.
  */
 class OrganicMCPServer {
   private server: Server;
@@ -52,7 +52,7 @@ class OrganicMCPServer {
       },
       detection: {
         rules: [],
-        defaultBusinessLine: (process.env.DEFAULT_BUSINESS_LINE as BusinessLine) || 'organic',
+        defaultBusinessLine: (process.env.DEFAULT_BUSINESS_LINE as BusinessLine) || 'dragon2028',
       },
       logging: {
         level: (process.env.LOG_LEVEL as MCPConfig['logging']['level']) || 'info',
@@ -157,31 +157,45 @@ class OrganicMCPServer {
       const { name, arguments: args } = request.params;
 
       let businessLine: BusinessLine = this.config.detection.defaultBusinessLine;
+      let projectContext;
       if (args?.businessLine) {
         businessLine = args.businessLine as BusinessLine;
       } else if (args?.projectPath) {
-        const context = await this.contextDetector.detectContext(args.projectPath);
-        businessLine = context.businessLine;
+        projectContext = await this.contextDetector.detectContext(args.projectPath);
+        businessLine = projectContext.businessLine;
       }
 
       let prompt: string;
 
       switch (name) {
         case 'context-prompt': {
-          const contextPrompt = await this.promptsHandler.getContextPrompt(businessLine);
+          const contextPrompt = await this.promptsHandler.getContextPrompt(
+            businessLine,
+            projectContext,
+            true,
+            args?.targetPath
+          );
           prompt = contextPrompt.prompt;
           break;
         }
         case 'architecture-prompt':
+        case 'workspace-analysis-prompt':
+        case 'implementation-prompt':
+        case 'business-rules-prompt':
+        case 'migration-prompt':
         case 'debugging-prompt':
         case 'testing-prompt':
         case 'security-prompt':
-        case 'performance-prompt': {
-          const promptType = name.replace('-prompt', '') as 'architecture' | 'debugging' | 'testing' | 'security' | 'performance';
+        case 'performance-prompt':
+        case 'test-generation-prompt':
+        case 'lambda-generation-prompt': {
+          const promptType = name.replace('-prompt', '') as PromptType;
           prompt = await this.promptsHandler.getSpecificPrompt(
             businessLine,
             promptType,
-            args?.context
+            args?.context,
+            projectContext,
+            args?.targetPath
           );
           break;
         }
@@ -229,7 +243,7 @@ class OrganicMCPServer {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
 
-    console.error(`Servidor MCP Organic iniciado (stdio) - ${this.config.server.name} v${this.config.server.version}`);
+    console.error(`Servidor MCP de conocimiento iniciado (stdio) - ${this.config.server.name} v${this.config.server.version}`);
     console.error(`Base de conocimiento: ${this.config.knowledge.basePath}`);
     console.error(`Línea de negocio por defecto: ${this.config.detection.defaultBusinessLine}`);
   }
@@ -311,6 +325,7 @@ class OrganicMCPServer {
     this.config = { ...this.config, ...newConfig };
 
     if (newConfig.knowledge?.basePath) {
+      this.contextDetector = new ContextDetector(newConfig.knowledge.basePath);
       this.knowledgeSearch = new KnowledgeSearch(newConfig.knowledge.basePath);
       this.promptsHandler = new PromptsHandler(this.knowledgeSearch);
       this.toolsHandler = new ToolsHandler(
@@ -343,7 +358,7 @@ class OrganicMCPServer {
     return {
       config: this.config,
       uptime: process.uptime(),
-      businessLines: ['organic', 'lince'],
+      businessLines: [...BUSINESS_LINES],
       stats: {
         tools: this.toolsHandler.getAvailableTools().length,
         resources: 0,
